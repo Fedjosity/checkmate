@@ -86,3 +86,12 @@ export function CheckMateShieldIcon({ size = 24, className, ...props }: IconProp
     </svg>
   );
 }
+
+export function PlayerProfileIcon({ size = 24, className, ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className} {...props}>
+      <circle cx="12" cy="8.2" r="3.6" fill="currentColor" fillOpacity="0.2" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M5 19.5C5.9 15.8 8.6 14 12 14C15.4 14 18.1 15.8 19 19.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}

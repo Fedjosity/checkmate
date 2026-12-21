@@ -1,27 +1,31 @@
 "use client";
 
-import { Chessboard } from "react-chessboard";
-import { useState, useEffect } from "react";
-import { Chess } from "chess.js";
+import dynamic from "next/dynamic";
+import { BOARD_HIGHLIGHT_STYLES } from "./CheckMateBoard";
+
+const CheckMateBoard = dynamic(
+  () => import("./CheckMateBoard").then((mod) => mod.CheckMateBoard),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="w-full aspect-square rounded-md bg-[#141923] border border-[#C9A84C]/25 animate-pulse" />
+    ),
+  }
+);
+
+const HERO_PREVIEW_FEN = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
 
 export function DecorativeBoard() {
-  const [fen, setFen] = useState("start");
-
-  // We just want an idle board at the starting position
-  // (The FEN is initialized to "start" in the useState above)
-
   return (
-    <div className="relative w-full max-w-[600px] aspect-square rounded-xl overflow-hidden shadow-2xl luxury-glow">
-      {/* Container to enforce exact sizing and clip edges nicely */}
-      <div className="absolute inset-0 border-4 border-gold/30 rounded-xl z-10 pointer-events-none" />
-      <Chessboard 
-        position={fen} 
+    <div className="w-full max-w-[580px] aspect-square">
+      <CheckMateBoard
+        id="checkmate-hero-board"
+        position={HERO_PREVIEW_FEN}
         arePiecesDraggable={false}
-        customDarkSquareStyle={{ backgroundColor: "#3D3528" }}
-        customLightSquareStyle={{ backgroundColor: "rgba(201, 168, 76, 0.85)" }}
-        customBoardStyle={{
-          borderRadius: '12px',
-          boxShadow: '0 0 40px rgba(201, 168, 76, 0.1)',
+        showBoardNotation={true}
+        customSquareStyles={{
+          e2: BOARD_HIGHLIGHT_STYLES.lastMove,
+          e4: BOARD_HIGHLIGHT_STYLES.lastMove,
         }}
       />
     </div>

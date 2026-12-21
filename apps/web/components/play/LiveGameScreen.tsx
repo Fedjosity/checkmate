@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
-import { Chessboard } from "react-chessboard";
 import { Chess } from "chess.js";
 import { useGameStore } from "@/stores/game.store";
+import { CheckMateBoard, BOARD_HIGHLIGHT_STYLES } from "@/components/chess/CheckMateBoard";
 import { PlayerCard } from "./PlayerCard";
 import { GameControls } from "./GameControls";
 import { MoveHistory } from "./MoveHistory";
@@ -44,9 +44,9 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
     offerDraw,
   } = useGameStore();
 
-  const [boardWidth, setBoardWidth] = useState(600);
-  const [moveSquares, setMoveSquares] = useState<Record<string, any>>({});
-  const [optionSquares, setOptionSquares] = useState<Record<string, any>>({});
+  const [boardWidth, setBoardWidth] = useState(320);
+  const [moveSquares, setMoveSquares] = useState<Record<string, React.CSSProperties>>({});
+  const [optionSquares, setOptionSquares] = useState<Record<string, React.CSSProperties>>({});
   const [moveFrom, setMoveFrom] = useState<string | null>(null);
 
   useEffect(() => {
@@ -61,7 +61,7 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
     const handleResize = () => {
       const vh = window.innerHeight;
       const vw = window.innerWidth;
-      const minDim = Math.min(vh - 250, vw - 40, 800); // Leave room for cards
+      const minDim = Math.max(240, Math.min(vh - 250, vw - 40, 800)); // Clamp for short/mobile viewports
       setBoardWidth(minDim);
     };
 
@@ -85,8 +85,8 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
   useEffect(() => {
     if (lastMove) {
       setMoveSquares({
-        [lastMove.from]: { backgroundColor: "rgba(201, 168, 76, 0.4)" },
-        [lastMove.to]: { backgroundColor: "rgba(201, 168, 76, 0.4)" },
+        [lastMove.from]: BOARD_HIGHLIGHT_STYLES.lastMove,
+        [lastMove.to]: BOARD_HIGHLIGHT_STYLES.lastMove,
       });
     } else {
       setMoveSquares({});
@@ -105,19 +105,16 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
         return;
       }
       
-      const newSquares: Record<string, any> = {};
-      moves.map((move: any) => {
-        newSquares[move.to] = {
-          background:
-            chess.get(move.to) && chess.get(move.to)?.color !== chess.get(square as any)?.color
-              ? "radial-gradient(circle, rgba(0,0,0,.1) 85%, transparent 85%)"
-              : "radial-gradient(circle, rgba(0,0,0,.1) 25%, transparent 25%)",
-          borderRadius: "50%"
-        };
+      const newSquares: Record<string, React.CSSProperties> = {};
+      moves.forEach((move) => {
+        const targetPiece = chess.get(move.to);
+        const sourcePiece = chess.get(square as any);
+        newSquares[move.to] =
+          targetPiece && targetPiece.color !== sourcePiece?.color
+            ? BOARD_HIGHLIGHT_STYLES.legalCapture
+            : BOARD_HIGHLIGHT_STYLES.legalMove;
       });
-      newSquares[square] = {
-        background: "rgba(255, 255, 255, 0.1)"
-      };
+      newSquares[square] = BOARD_HIGHLIGHT_STYLES.selected;
       setOptionSquares(newSquares);
     } catch (e) {
       setOptionSquares({});
@@ -209,6 +206,15 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
     return {};
   }, [fen]);
 
+  const mergedSquareStyles = useMemo(
+    () => ({
+      ...moveSquares,
+      ...optionSquares,
+      ...checkSquareStyles,
+    }),
+    [moveSquares, optionSquares, checkSquareStyles]
+  );
+
   if (!uid && !isDemo) return <div className="text-white text-center mt-20">Authenticating...</div>;
 
   return (
@@ -248,34 +254,20 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
         </div>
 
         {/* Board */}
-        <div 
-          className="relative rounded-lg overflow-hidden shadow-2xl luxury-glow"
-          style={{ width: boardWidth, height: boardWidth }}
-        >
-          <div className="absolute inset-0 border-4 border-gold/30 rounded-lg z-10 pointer-events-none" />
-          <Chessboard 
-            position={fen}
-            onPieceDrop={onDrop}
-            onSquareClick={onSquareClick}
-            onPieceDragBegin={onPieceDragBegin}
-            onPieceDragEnd={() => setOptionSquares({})}
-            isDraggablePiece={({ piece }) => playerColor ? piece.startsWith(playerColor === 'white' ? 'w' : 'b') : false}
-            boardOrientation={(playerColor || 'white') as 'white' | 'black'}
-            customDarkSquareStyle={{ backgroundColor: "#3D3528" }}
-            customLightSquareStyle={{ backgroundColor: "rgba(201, 168, 76, 0.85)" }}
-            customBoardStyle={{
-              borderRadius: '8px',
-              boxShadow: '0 0 40px rgba(201, 168, 76, 0.1)',
-            }}
-            customSquareStyles={{
-              ...moveSquares,
-              ...optionSquares,
-              ...checkSquareStyles,
-            }}
-            showBoardNotation={true}
-            animationDuration={200}
-          />
-        </div>
+        <CheckMateBoard
+          id={`game-board-${gameId}`}
+          boardWidthPx={boardWidth}
+          position={fen}
+          onPieceDrop={onDrop}
+          onSquareClick={onSquareClick}
+          onPieceDragBegin={onPieceDragBegin}
+          onPieceDragEnd={() => setOptionSquares({})}
+          isDraggablePiece={({ piece }) => playerColor ? piece.startsWith(playerColor === 'white' ? 'w' : 'b') : false}
+          boardOrientation={(playerColor || 'white') as 'white' | 'black'}
+          customSquareStyles={mergedSquareStyles}
+          showBoardNotation={true}
+          animationDuration={180}
+        />
 
         {/* My / Bottom Player Card */}
         <div className="w-full mt-4">

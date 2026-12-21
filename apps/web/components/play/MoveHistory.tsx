@@ -1,33 +1,33 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { useGameStore } from "@/stores/game.store";
 import { Chess } from "chess.js";
+import { cn } from "@/lib/utils/cn";
 
-export function MoveHistory() {
+export const MoveHistory = memo(function MoveHistory() {
   const pgn = useGameStore((s) => s.pgn);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Parse moves from PGN
-  const chess = new Chess();
-  try {
-    chess.loadPgn(pgn);
-  } catch (e) {
-    // Ignore invalid PGN
-  }
-  const history = chess.history();
+  const movePairs = useMemo(() => {
+    const chess = new Chess();
+    try {
+      chess.loadPgn(pgn);
+    } catch {
+      // Ignore incomplete/intermediate PGN frames
+    }
+    const history = chess.history();
+    const pairs: { white: string; black?: string; index: number }[] = [];
+    for (let i = 0; i < history.length; i += 2) {
+      pairs.push({
+        index: i / 2 + 1,
+        white: history[i],
+        black: history[i + 1],
+      });
+    }
+    return pairs;
+  }, [pgn]);
 
-  // Group moves into pairs (White, Black)
-  const movePairs: { white: string; black?: string; index: number }[] = [];
-  for (let i = 0; i < history.length; i += 2) {
-    movePairs.push({
-      index: i / 2 + 1,
-      white: history[i],
-      black: history[i + 1],
-    });
-  }
-
-  // Auto-scroll to bottom when new moves arrive
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -35,41 +35,56 @@ export function MoveHistory() {
   }, [pgn]);
 
   return (
-    <div className="bg-surface/50 rounded-xl border border-border/50 flex flex-col h-full overflow-hidden">
-      <div className="p-3 border-b border-border/50 flex items-center justify-between bg-surface-light">
-        <h3 className="font-headline text-sm text-white">Move History</h3>
-      </div>
-      
-      <div 
+    <div className="flex flex-col h-full overflow-hidden">
+      <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto p-2 space-y-1 font-mono text-sm scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent"
+        className="flex-1 overflow-y-auto font-stats-mono tabular-nums text-xs sm:text-sm divide-y divide-[#1E2534]/40"
       >
         {movePairs.length === 0 ? (
-          <div className="text-on-surface-variant text-center mt-4 opacity-50 text-xs">
-            No moves yet
+          <div className="text-[#8C93A4] text-center py-8 text-xs">
+            Waiting for first move...
           </div>
         ) : (
           movePairs.map((pair, idx) => {
             const isLastWhite = idx === movePairs.length - 1 && !pair.black;
-            const isLastBlack = idx === movePairs.length - 1 && pair.black;
-            
+            const isLastBlack = idx === movePairs.length - 1 && Boolean(pair.black);
+
             return (
-              <div 
-                key={pair.index} 
-                className="flex items-center rounded px-2 py-1 hover:bg-white/5 transition-colors group"
+              <div
+                key={pair.index}
+                className={cn(
+                  "flex items-center px-3 py-1.5",
+                  idx % 2 === 0 ? "bg-[#0D1017]/50" : "bg-[#141923]"
+                )}
               >
-                <div className="w-8 text-on-surface-variant/50 text-xs select-none">
+                <div className="w-8 text-[#6B7280] text-xs select-none shrink-0">
                   {pair.index}.
                 </div>
-                
-                <div className="flex-1 grid grid-cols-2 gap-2">
-                  <div className={`px-2 py-0.5 rounded cursor-default ${isLastWhite ? 'bg-gold/20 text-gold font-medium' : 'text-on-surface-variant group-hover:text-white transition-colors'}`}>
+
+                <div className="flex-1 grid grid-cols-2 gap-1.5">
+                  <div
+                    className={cn(
+                      "px-2 py-1 rounded-[3px] transition-colors",
+                      isLastWhite
+                        ? "bg-gold/15 text-primary font-semibold border-l-2 border-gold"
+                        : "text-text-primary"
+                    )}
+                  >
                     {pair.white}
                   </div>
-                  {pair.black && (
-                    <div className={`px-2 py-0.5 rounded cursor-default ${isLastBlack ? 'bg-gold/20 text-gold font-medium' : 'text-on-surface-variant group-hover:text-white transition-colors'}`}>
+                  {pair.black ? (
+                    <div
+                      className={cn(
+                        "px-2 py-1 rounded-[3px] transition-colors",
+                        isLastBlack
+                          ? "bg-gold/15 text-primary font-semibold border-l-2 border-gold"
+                          : "text-[#D0C5B2]"
+                      )}
+                    >
                       {pair.black}
                     </div>
+                  ) : (
+                    <div />
                   )}
                 </div>
               </div>
@@ -79,4 +94,4 @@ export function MoveHistory() {
       </div>
     </div>
   );
-}
+});

@@ -5,16 +5,16 @@ import { SearchingModal } from "@/components/matchmaking/SearchingModal";
 import { DecorativeBoard } from "@/components/chess/DecorativeBoard";
 import { ModeSelector } from "@/components/play/ModeSelector";
 import { LiveStatsBar } from "@/components/play/LiveStatsBar";
-import { useRouter } from "next/navigation";
-import Image from "next/image";
+import { GameRail } from "@/components/landing/GameRail";
 import Link from "next/link";
 
 export default function PlayPage() {
-  const router = useRouter();
   const { state, matchData, leaveQueue, resetState } = useMatchmaking();
 
   return (
-    <main className="min-h-screen bg-background relative flex flex-col">
+    <div className="min-h-screen bg-surface text-text-primary flex flex-col">
+      <GameRail />
+
       <SearchingModal
         state={state}
         matchData={matchData}
@@ -22,45 +22,39 @@ export default function PlayPage() {
         onClose={resetState}
       />
 
-      {/* Immersive Top Bar */}
-      <header className="w-full flex items-center justify-between p-6 z-10">
-        <div className="flex items-center gap-3">
-          <Image
-            src="/icon.png"
-            alt="CheckMate"
-            width={32}
-            height={32}
-            className="rounded-md"
-          />
-          <span className="font-headline text-xl text-white">CheckMate</span>
-        </div>
-        <Link
-          href="/dashboard"
-          className="text-on-surface-variant hover:text-white transition-colors"
-        >
-          Back to Dashboard
-        </Link>
-      </header>
-
-      {/* Main Content */}
-      <div className="flex-1 flex flex-col lg:flex-row items-center justify-center p-6 lg:p-12 gap-12 lg:gap-24 max-w-[1400px] mx-auto w-full">
-        {/* Left Side: Decorative Board & Stats */}
-        <div className="flex-1 w-full max-w-[600px] hidden md:flex flex-col gap-8">
-          <div className="space-y-4">
-            <h1 className="font-headline-lg text-4xl lg:text-5xl text-white leading-tight">
-              Enter the <span className="text-gold">Arena</span>
-            </h1>
+      <main className="flex-1 md:pl-[76px] pb-24 md:pb-10 flex flex-col">
+        <div className="max-w-[1260px] mx-auto w-full px-4 sm:px-6 lg:px-10 pt-6 sm:pt-10 flex-1 flex flex-col justify-center gap-8">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h1 className="font-headline-lg text-3xl sm:text-4xl font-bold tracking-tight">
+                Play <span className="text-primary">Arena</span>
+              </h1>
+              <p className="text-xs font-stats-mono text-[#9BA3B4] mt-1">
+                0% 1v1 Match Rake • Winner takes 100% of the pot
+              </p>
+            </div>
+            <Link
+              href="/tournaments"
+              className="min-h-[44px] px-4 rounded border border-gold/50 text-primary hover:bg-gold/10 inline-flex items-center text-xs font-headline-md font-bold transition-colors whitespace-nowrap"
+            >
+              Tournaments →
+            </Link>
           </div>
 
-          <DecorativeBoard />
-          <LiveStatsBar />
-        </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+            {/* Left: Grandmaster Noir Board & Live Stats */}
+            <div className="hidden md:flex lg:col-span-7 flex-col gap-4 max-w-[580px] w-full mx-auto">
+              <DecorativeBoard />
+              <LiveStatsBar />
+            </div>
 
-        {/* Right Side: Mode Selector */}
-        <div className="flex-1 w-full max-w-[500px]">
-          <ModeSelector />
+            {/* Right: Mode & Stake Selector */}
+            <div className="lg:col-span-5 w-full max-w-[480px] mx-auto lg:mx-0">
+              <ModeSelector />
+            </div>
+          </div>
         </div>
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }

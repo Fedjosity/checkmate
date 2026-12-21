@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo } from "react";
 import { Chess } from "chess.js";
 import { useGameStore } from "@/stores/game.store";
 import { CheckMateBoard, BOARD_HIGHLIGHT_STYLES } from "@/components/chess/CheckMateBoard";
+import { GameRail } from "@/components/landing/GameRail";
 import { PlayerCard } from "./PlayerCard";
 import { GameControls } from "./GameControls";
 import { MoveHistory } from "./MoveHistory";
@@ -26,23 +27,19 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
   const uid = user?.uid || guestId || (isDemo ? 'spectator_demo' : undefined);
   const playerColor = uid === gameData.whiteUid ? 'white' : uid === gameData.blackUid ? 'black' : null;
 
-  const {
-    fen,
-    whiteTimeRemainingMs,
-    blackTimeRemainingMs,
-    status,
-    result,
-    resultReason,
-    payout,
-    eloChanges,
-    error,
-    lastMove,
-    joinGame,
-    leaveGame,
-    makeMove,
-    resign,
-    offerDraw,
-  } = useGameStore();
+  const fen = useGameStore((s) => s.fen);
+  const status = useGameStore((s) => s.status);
+  const result = useGameStore((s) => s.result);
+  const resultReason = useGameStore((s) => s.resultReason);
+  const payout = useGameStore((s) => s.payout);
+  const eloChanges = useGameStore((s) => s.eloChanges);
+  const error = useGameStore((s) => s.error);
+  const lastMove = useGameStore((s) => s.lastMove);
+  const joinGame = useGameStore((s) => s.joinGame);
+  const leaveGame = useGameStore((s) => s.leaveGame);
+  const makeMove = useGameStore((s) => s.makeMove);
+  const resign = useGameStore((s) => s.resign);
+  const offerDraw = useGameStore((s) => s.offerDraw);
 
   const [boardWidth, setBoardWidth] = useState(320);
   const [moveSquares, setMoveSquares] = useState<Record<string, React.CSSProperties>>({});
@@ -218,94 +215,115 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
   if (!uid && !isDemo) return <div className="text-white text-center mt-20">Authenticating...</div>;
 
   return (
-    <div className="flex flex-col xl:flex-row items-center xl:items-stretch justify-center gap-4 lg:gap-8 min-h-screen p-2 sm:p-4 md:p-8 bg-background relative overflow-hidden">
-      {/* Background glow effects */}
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[80vw] h-[80vw] max-w-[1000px] max-h-[1000px] bg-gold/5 rounded-full blur-[100px] pointer-events-none" />
+    <div className="min-h-screen bg-surface text-text-primary flex flex-col">
+      <GameRail />
 
-      {status === 'connecting' && (
-        <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-50 flex flex-col items-center justify-center">
-          <div className="animate-spin w-12 h-12 border-4 border-gold border-t-transparent rounded-full mb-4" />
-          <h2 className="text-white font-headline text-xl">Connecting to match...</h2>
-        </div>
-      )}
+      <div className="flex-1 md:pl-[76px] pb-24 md:pb-4 flex flex-col xl:flex-row items-center xl:items-stretch justify-center gap-4 lg:gap-8 p-3 sm:p-4 lg:p-6 relative overflow-hidden">
+        {/* Background glow effects */}
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[80vw] h-[80vw] max-w-[900px] max-h-[900px] bg-gold/5 rounded-full blur-[100px] pointer-events-none" />
 
-      {status === 'waiting' && (
-        <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-50 flex flex-col items-center justify-center">
-          <h2 className="text-white font-headline text-xl mb-4">Waiting for opponent to connect...</h2>
-        </div>
-      )}
+        {status === 'connecting' && (
+          <div className="absolute inset-0 bg-surface/85 backdrop-blur-sm z-50 flex flex-col items-center justify-center">
+            <div className="animate-spin motion-reduce:animate-none w-10 h-10 border-4 border-gold border-t-transparent rounded-full mb-3" />
+            <h2 className="text-text-primary font-headline-md text-lg font-bold">Connecting to match...</h2>
+          </div>
+        )}
 
-      <div className="w-full flex flex-col items-center max-w-[800px] z-10 shrink-0 lg:self-center">
-        
-        {/* Opponent / Top Player Card */}
-        <div className="w-full mb-4">
-          <PlayerCard 
-            uid={playerColor === 'black' ? gameData.whiteUid : gameData.blackUid}
-            name={gameData.isBot ? `Stockfish (${gameData.botDifficulty})` : playerColor ? "Opponent" : "Simulated Black"}
-            isBot={gameData.isBot}
-            color={playerColor === 'black' ? 'white' : 'black'}
-            timeRemainingMs={playerColor === 'black' ? whiteTimeRemainingMs : blackTimeRemainingMs}
-            isActive={
-              playerColor 
-                ? ((playerColor === 'white' && fen.split(' ')[1] === 'b') || (playerColor === 'black' && fen.split(' ')[1] === 'w'))
-                : (fen.split(' ')[1] === 'b')
-            }
+        {status === 'waiting' && (
+          <div className="absolute inset-0 bg-surface/85 backdrop-blur-sm z-50 flex flex-col items-center justify-center">
+            <h2 className="text-text-primary font-headline-md text-lg font-bold">Waiting for opponent to connect...</h2>
+          </div>
+        )}
+
+        <div className="w-full flex flex-col items-center max-w-[780px] z-10 shrink-0 lg:self-center gap-2.5">
+          {/* Opponent / Top Player Card */}
+          <div className="w-full" style={{ maxWidth: boardWidth + 6 }}>
+            <PlayerCard 
+              uid={playerColor === 'black' ? gameData.whiteUid : gameData.blackUid}
+              name={gameData.isBot ? `Stockfish (${gameData.botDifficulty})` : playerColor ? "Opponent" : "Simulated Black"}
+              isBot={gameData.isBot}
+              color={playerColor === 'black' ? 'white' : 'black'}
+              isActive={
+                playerColor 
+                  ? ((playerColor === 'white' && fen.split(' ')[1] === 'b') || (playerColor === 'black' && fen.split(' ')[1] === 'w'))
+                  : (fen.split(' ')[1] === 'b')
+              }
+            />
+          </div>
+
+          {/* Board */}
+          <CheckMateBoard
+            id={`game-board-${gameId}`}
+            boardWidthPx={boardWidth}
+            position={fen}
+            onPieceDrop={onDrop}
+            onSquareClick={onSquareClick}
+            onPieceDragBegin={onPieceDragBegin}
+            onPieceDragEnd={() => setOptionSquares({})}
+            isDraggablePiece={({ piece }) => playerColor ? piece.startsWith(playerColor === 'white' ? 'w' : 'b') : false}
+            boardOrientation={(playerColor || 'white') as 'white' | 'black'}
+            customSquareStyles={mergedSquareStyles}
+            showBoardNotation={true}
+            animationDuration={180}
           />
+
+          {/* My / Bottom Player Card */}
+          <div className="w-full" style={{ maxWidth: boardWidth + 6 }}>
+            <PlayerCard 
+              uid={playerColor ? uid : gameData.whiteUid}
+              name={playerColor ? (user ? user.displayName || "Anonymous" : "Guest") : "Simulated White"}
+              color={playerColor || 'white'}
+              isActive={
+                playerColor 
+                  ? ((playerColor === 'white' && fen.split(' ')[1] === 'w') || (playerColor === 'black' && fen.split(' ')[1] === 'b'))
+                  : (fen.split(' ')[1] === 'w')
+              }
+            />
+          </div>
         </div>
 
-        {/* Board */}
-        <CheckMateBoard
-          id={`game-board-${gameId}`}
-          boardWidthPx={boardWidth}
-          position={fen}
-          onPieceDrop={onDrop}
-          onSquareClick={onSquareClick}
-          onPieceDragBegin={onPieceDragBegin}
-          onPieceDragEnd={() => setOptionSquares({})}
-          isDraggablePiece={({ piece }) => playerColor ? piece.startsWith(playerColor === 'white' ? 'w' : 'b') : false}
-          boardOrientation={(playerColor || 'white') as 'white' | 'black'}
-          customSquareStyles={mergedSquareStyles}
-          showBoardNotation={true}
-          animationDuration={180}
+        {/* Right Tactical Panel (Stitch Screen 3 style) */}
+        <aside className="w-full xl:w-[340px] flex flex-col max-h-[420px] xl:max-h-[760px] z-10 self-stretch xl:self-center shrink-0 rounded-md bg-[#141923] border border-[#1E2534] shadow-[0_4px_0_#07090D] overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#1E2534] flex items-center justify-between gap-2 bg-[#10151E]">
+            <div className="min-w-0">
+              <div className="text-xs font-headline-md font-bold text-text-primary capitalize truncate">
+                {gameData.timeControlCategory || 'Live Match'}
+                {gameData.stakeAmountCrowns > 0
+                  ? ` • ${gameData.stakeAmountCrowns * 2} 👑 Pot (0% Rake)`
+                  : ' • Casual'}
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-stats-mono uppercase text-emerald-400 shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse motion-reduce:animate-none" />
+              Live
+            </span>
+          </div>
+
+          <div className="flex-1 min-h-[180px] xl:min-h-[300px] overflow-hidden">
+            <MoveHistory />
+          </div>
+
+          {status === 'active' && (
+            <div className="p-3 bg-[#10151E]">
+              <GameControls 
+                status={status}
+                onResign={() => uid && resign(uid)}
+                onOfferDraw={() => uid && offerDraw(uid)}
+              />
+            </div>
+          )}
+        </aside>
+
+        <GameResultModal 
+          isOpen={status === 'completed'}
+          result={result}
+          reason={resultReason}
+          playerColor={playerColor}
+          payout={payout}
+          eloChanges={eloChanges}
+          onClose={() => router.push('/play')}
         />
-
-        {/* My / Bottom Player Card */}
-        <div className="w-full mt-4">
-          <PlayerCard 
-            uid={playerColor ? uid : gameData.whiteUid}
-            name={playerColor ? (user ? user.displayName || "Anonymous" : "Guest") : "Simulated White"}
-            color={playerColor || 'white'}
-            timeRemainingMs={playerColor === 'black' ? blackTimeRemainingMs : whiteTimeRemainingMs}
-            isActive={
-              playerColor 
-                ? ((playerColor === 'white' && fen.split(' ')[1] === 'w') || (playerColor === 'black' && fen.split(' ')[1] === 'b'))
-                : (fen.split(' ')[1] === 'w')
-            }
-          />
-        </div>
       </div>
-
-      {/* Right Column: Move History & Controls */}
-      <div className="w-full xl:w-[320px] flex flex-col gap-4 max-h-[400px] xl:max-h-[800px] z-10 self-stretch xl:self-center shrink-0">
-        <div className="flex-1 min-h-[200px] xl:min-h-[300px]">
-          <MoveHistory />
-        </div>
-        <GameControls 
-          status={status}
-          onResign={() => uid && resign(uid)}
-          onOfferDraw={() => uid && offerDraw(uid)}
-        />
-      </div>
-
-      <GameResultModal 
-        isOpen={status === 'completed'}
-        result={result}
-        reason={resultReason}
-        playerColor={playerColor}
-        payout={payout}
-        eloChanges={eloChanges}
-        onClose={() => router.push('/play')}
-      />
     </div>
   );
 }

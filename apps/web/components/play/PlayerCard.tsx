@@ -1,32 +1,43 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
-import { cn } from "@/lib/utils/cn";
+import { memo, useEffect, useRef } from "react";
 import Image from "next/image";
+import { cn } from "@/lib/utils/cn";
 import { playLowTimeSound } from "@/lib/sounds";
-
+import { useGameStore } from "@/stores/game.store";
 import { CapturedPieces } from "./CapturedPieces";
 
 interface PlayerCardProps {
   uid: string;
   name: string;
   elo?: number;
-  timeRemainingMs: number;
+  timeRemainingMs?: number;
   isActive: boolean;
   color: "white" | "black";
   isBot?: boolean;
 }
 
-export function PlayerCard({ uid, name, elo, timeRemainingMs, isActive, color, isBot }: PlayerCardProps) {
-  // Format time (MM:SS)
-  const formatTime = (ms: number) => {
-    if (ms <= 0) return "00:00";
-    const totalSeconds = Math.floor(ms / 1000);
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
-  };
+function formatClockTime(ms: number): string {
+  if (ms <= 0) return "00:00";
+  const totalSeconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
+}
 
+const PlayerClock = memo(function PlayerClock({
+  color,
+  isActive,
+  overrideMs,
+}: {
+  color: "white" | "black";
+  isActive: boolean;
+  overrideMs?: number;
+}) {
+  const storeMs = useGameStore((s) =>
+    color === "white" ? s.whiteTimeRemainingMs : s.blackTimeRemainingMs
+  );
+  const timeRemainingMs = typeof overrideMs === "number" ? overrideMs : storeMs;
   const isLowTime = timeRemainingMs <= 10000 && timeRemainingMs > 0;
   const lastSecondRef = useRef<number | null>(null);
 
@@ -43,46 +54,90 @@ export function PlayerCard({ uid, name, elo, timeRemainingMs, isActive, color, i
   }, [timeRemainingMs, isActive, isLowTime]);
 
   return (
-    <div className={cn(
-      "flex items-center justify-between p-4 rounded-xl transition-all duration-300 w-full max-w-[600px] border",
-      isActive 
-        ? "bg-surface-light border-gold shadow-[0_0_15px_rgba(201,168,76,0.15)]" 
-        : "bg-surface border-border/50 opacity-80"
-    )}>
-      <div className="flex items-center gap-4">
-        <div className="relative w-12 h-12 rounded-lg overflow-hidden border border-border/50 bg-black/50 shrink-0">
+    <div
+      className={cn(
+        "font-stats-mono tabular-nums text-xl sm:text-2xl font-bold tracking-wider px-3 py-1.5 rounded border shrink-0 transition-colors",
+        isActive &&
+          !isLowTime &&
+          "bg-surface border-gold/60 text-primary shadow-[inset_0_1px_0_rgba(229,199,107,0.2)]",
+        !isActive && "bg-surface border-[#1E2534] text-[#9BA3B4]",
+        isLowTime &&
+          isActive &&
+          "bg-red-950/60 border-red-500/60 text-red-400 animate-pulse motion-reduce:animate-none"
+      )}
+    >
+      {formatClockTime(timeRemainingMs)}
+    </div>
+  );
+});
+
+export const PlayerCard = memo(function PlayerCard({
+  uid,
+  name,
+  elo,
+  timeRemainingMs,
+  isActive,
+  color,
+  isBot,
+}: PlayerCardProps) {
+  return (
+    <div
+      className={cn(
+        "flex items-center justify-between gap-3 px-3 py-2.5 sm:px-4 sm:py-3 rounded-md transition-all duration-200 w-full border",
+        isActive
+          ? "bg-[#19202D] border-gold/55 shadow-[0_0_20px_rgba(201,168,76,0.14)]"
+          : "bg-[#141923] border-[#1E2534]"
+      )}
+    >
+      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <div className="relative w-10 h-10 rounded overflow-hidden border border-[#1E2534] bg-surface shrink-0">
           {isBot ? (
-            <div className="w-full h-full flex items-center justify-center text-2xl">🤖</div>
+            <Image
+              src="/assets/icon-play-ai.jpg"
+              alt="Stockfish AI"
+              width={40}
+              height={40}
+              className="w-full h-full object-cover"
+            />
           ) : (
-            <img 
-              src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${uid}`}
+            <Image
+              src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(uid)}`}
               alt={name}
+              width={40}
+              height={40}
+              unoptimized
               className="w-full h-full object-cover"
             />
           )}
         </div>
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-2">
-            <h3 className="font-headline text-white font-medium">{name}</h3>
-            {color === 'white' 
-              ? <div className="w-3 h-3 rounded-sm bg-white border border-border/50 shrink-0" />
-              : <div className="w-3 h-3 rounded-sm bg-[#1A1A1A] border border-border/50 shrink-0" />
-            }
+
+        <div className="flex flex-col gap-0.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <h3 className="font-headline-md text-sm sm:text-base text-text-primary font-bold truncate">
+              {name}
+            </h3>
+            <span
+              className={cn(
+                "w-2.5 h-2.5 rounded-[2px] border shrink-0",
+                color === "white"
+                  ? "bg-[#F4F1EA] border-[#1E2534]"
+                  : "bg-[#0D1017] border-[#4D4637]"
+              )}
+              aria-label={`${color} pieces`}
+            />
           </div>
-          <div className="flex items-center gap-3">
-            {elo && <div className="text-sm text-on-surface-variant font-stats-mono leading-none">ELO {elo}</div>}
+          <div className="flex items-center gap-2.5 min-w-0 overflow-hidden">
+            {typeof elo === "number" && elo > 0 && (
+              <span className="text-[11px] font-stats-mono tabular-nums text-[#8C93A4]">
+                {elo}
+              </span>
+            )}
             <CapturedPieces color={color} />
           </div>
         </div>
       </div>
 
-      <div className={cn(
-        "font-stats-mono text-3xl font-bold tracking-wider px-4 py-1.5 rounded-lg border",
-        isActive ? "bg-white/5 border-white/10 text-white" : "bg-transparent border-transparent text-on-surface-variant",
-        isLowTime && isActive ? "text-red-500 animate-pulse border-red-500/30 bg-red-500/10" : ""
-      )}>
-        {formatTime(timeRemainingMs)}
-      </div>
+      <PlayerClock color={color} isActive={isActive} overrideMs={timeRemainingMs} />
     </div>
   );
-}
+});

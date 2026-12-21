@@ -30,7 +30,20 @@ const envSchema = z.object({
   REDIS_URL: z.string().optional(),
   CROWN_PURCHASE_FEE_PERCENT: z.string().default('2').transform(Number),
   WITHDRAWAL_FEE_PERCENT: z.string().default('8').transform(Number),
-});
+  TOURNAMENT_PLATFORM_FEE_PERCENT: z
+    .string()
+    .default('5')
+    .transform(Number)
+    .pipe(z.number().finite().min(0).max(100)),
+  MAX_ORGANIZER_CUT_PERCENT: z
+    .string()
+    .default('15')
+    .transform(Number)
+    .pipe(z.number().finite().min(0).max(100)),
+}).refine(
+  (data) => data.TOURNAMENT_PLATFORM_FEE_PERCENT + data.MAX_ORGANIZER_CUT_PERCENT <= 100,
+  'TOURNAMENT_PLATFORM_FEE_PERCENT + MAX_ORGANIZER_CUT_PERCENT must not exceed 100'
+);
 
 const _env = envSchema.safeParse(process.env);
 

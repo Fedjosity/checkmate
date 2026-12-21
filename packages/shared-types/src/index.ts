@@ -7,3 +7,4 @@ export * from './matchmaking.types';
 export * from './elo.types';
 export * from './rankEngine';
 export * from './timeControls';
+export * from './tournament.types';

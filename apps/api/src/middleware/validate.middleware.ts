@@ -5,7 +5,7 @@ import { error } from "../utils/response";
 export const validateRequest = (schema: ZodTypeAny) => {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
-      await schema.parseAsync(req.body);
+      req.body = await schema.parseAsync(req.body);
       return next();
     } catch (err) {
       if (err instanceof ZodError) {

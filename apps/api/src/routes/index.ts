@@ -8,6 +8,7 @@ import leaderboardRoutes from './leaderboard.routes';
 import webhookRoutes from './webhook.routes';
 import matchmakingRoutes from './matchmaking.routes';
 import gamesRoutes from './games.routes';
+import tournamentRoutes from './tournament.routes';
 
 const router = Router();
 
@@ -25,5 +26,6 @@ router.use('/v1/wallet', walletRoutes);
 router.use('/v1/leaderboard', leaderboardRoutes);
 router.use('/v1/matchmaking', matchmakingRoutes);
 router.use('/v1/games', gamesRoutes);
+router.use('/v1/tournaments', tournamentRoutes);
 
 export default router;

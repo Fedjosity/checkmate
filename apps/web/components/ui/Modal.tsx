@@ -27,20 +27,20 @@ export function Modal({ isOpen, onClose, children, className }: ModalProps) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div
         className="fixed inset-0 bg-background/80 backdrop-blur-sm"
         onClick={onClose}
       />
       <div
         className={cn(
-          "relative z-50 w-full max-w-lg rounded-[16px] border border-border bg-surface p-6 shadow-xl",
+          "relative z-50 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-[16px] border border-border bg-surface p-6 shadow-xl",
           className
         )}
       >
         <button
           onClick={onClose}
-          className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-gold focus:ring-offset-2"
+          className="absolute right-2 top-2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-gold focus:ring-offset-2"
         >
           <CloseIcon fontSize="small" className="text-muted hover:text-white" />
           <span className="sr-only">Close</span>

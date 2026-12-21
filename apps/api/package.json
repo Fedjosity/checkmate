@@ -13,7 +13,8 @@
     "test:phase-b": "ts-node tests/simulate-phase-b.ts",
     "test:phase-c": "ts-node tests/simulate-phase-c.ts",
     "test:phase-d": "ts-node tests/simulate-phase-d.ts",
-    "test:profile": "ts-node tests/simulate-leaderboard-profile.ts"
+    "test:profile": "ts-node tests/simulate-leaderboard-profile.ts",
+    "test:tournaments": "ts-node tests/simulate-tournaments.ts"
   },
   "dependencies": {
     "@checkmate/shared-types": "workspace:*",

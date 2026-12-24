@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname } from "next/navigation";
 import {
   CheckMateCrownIcon,
@@ -58,9 +59,17 @@ export function GameRail() {
           <Link
             href="/"
             aria-label="CheckMate Home"
-            className="w-11 h-11 rounded-md flex items-center justify-center bg-surface border border-gold/35 text-primary shadow-[0_2px_0_#07090D] hover:border-primary transition-colors"
+            className="w-11 h-11 rounded-md overflow-hidden flex items-center justify-center bg-[#0B0D11] border border-[#282E3A] hover:border-gold transition-colors"
           >
-            <CheckMateCrownIcon size={24} />
+            <Image
+              src="/Crown Coin Logo Official.png"
+              alt="CheckMate"
+              width={40}
+              height={40}
+              sizes="40px"
+              className="w-full h-full object-contain"
+              priority
+            />
           </Link>
 
           <nav className="flex flex-col items-center gap-1.5 w-full px-2">

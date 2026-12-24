@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { BOARD_HIGHLIGHT_STYLES } from "./CheckMateBoard";
+import { BOARD_HIGHLIGHT_STYLES } from "./boardTheme";
 
 const CheckMateBoard = dynamic(
   () => import("./CheckMateBoard").then((mod) => mod.CheckMateBoard),

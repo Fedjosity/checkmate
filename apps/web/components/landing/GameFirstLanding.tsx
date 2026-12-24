@@ -34,11 +34,10 @@ export function GameFirstLanding() {
           <Image
             src="/logo2.png"
             alt="CheckMate"
-            width={118}
-            height={34}
-            sizes="118px"
-            className="h-8 w-auto object-contain"
-            priority
+            width={132}
+            height={26}
+            sizes="132px"
+            className="w-[128px] h-auto object-contain"
           />
         </Link>
         <div className="flex items-center gap-2">
@@ -58,7 +57,7 @@ export function GameFirstLanding() {
       </header>
 
       {/* Chess.com-inspired calm 2-column hero (zero nested borders, zero neon glow) */}
-      <main className="flex-1 md:pl-[76px] pb-24 md:pb-10 flex flex-col justify-center">
+      <main className="flex-1 md:pl-[180px] pb-24 md:pb-10 flex flex-col justify-center">
         <div className="max-w-[1160px] mx-auto w-full px-4 sm:px-8 lg:px-12 py-8 lg:py-12 space-y-12">
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
             {/* Left: Bare, crisp Grandmaster Noir Board */}
@@ -217,7 +216,7 @@ export function GameFirstLanding() {
         </div>
       </main>
 
-      <footer className="md:pl-[76px] border-t border-[#282E3A]/60 py-4 px-4 sm:px-8 mb-16 md:mb-0">
+      <footer className="md:pl-[180px] border-t border-[#282E3A]/60 py-4 px-4 sm:px-8 mb-16 md:mb-0">
         <div className="max-w-[1160px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#9BA3B4]">
           <span>CheckMate — 100 Crowns = $1.00 USD</span>
           <div className="flex items-center gap-5 font-stats-mono">

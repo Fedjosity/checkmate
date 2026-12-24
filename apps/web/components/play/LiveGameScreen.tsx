@@ -58,7 +58,9 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
     const handleResize = () => {
       const vh = window.innerHeight;
       const vw = window.innerWidth;
-      const minDim = Math.max(240, Math.min(vh - 250, vw - 40, 800)); // Clamp for short/mobile viewports
+      const railReserve = vw >= 768 ? 180 : 0;
+      const panelReserve = vw >= 1280 ? 380 : 0;
+      const minDim = Math.max(240, Math.min(vh - 250, vw - railReserve - panelReserve - 48, 720));
       setBoardWidth(minDim);
     };
 
@@ -218,7 +220,8 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
     <div className="min-h-screen bg-surface text-text-primary flex flex-col">
       <GameRail />
 
-      <div className="flex-1 md:pl-[76px] pb-24 md:pb-4 flex flex-col xl:flex-row items-center xl:items-stretch justify-center gap-4 lg:gap-8 p-3 sm:p-4 lg:p-6 relative overflow-hidden">
+      <main className="flex-1 md:pl-[180px] pb-24 md:pb-4 flex flex-col">
+      <div className="flex-1 flex flex-col xl:flex-row items-center xl:items-stretch justify-center gap-4 lg:gap-8 p-3 sm:p-4 lg:p-6 relative overflow-hidden">
         {/* Background glow effects */}
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[80vw] h-[80vw] max-w-[900px] max-h-[900px] bg-gold/5 rounded-full blur-[100px] pointer-events-none" />
 
@@ -324,6 +327,7 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
           onClose={() => router.push('/play')}
         />
       </div>
+      </main>
     </div>
   );
 }

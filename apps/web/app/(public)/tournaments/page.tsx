@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -129,7 +129,7 @@ export default function TournamentsPage() {
     <div className="min-h-screen bg-surface text-text-primary flex flex-col">
       <GameRail />
 
-      <main className="flex-1 md:pl-[76px] pb-24 md:pb-12">
+      <main className="flex-1 md:pl-[180px] pb-24 md:pb-12">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-10 pt-8 space-y-6">
           {/* Header */}
           <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">

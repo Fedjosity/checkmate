@@ -22,7 +22,7 @@ export default function PlayPage() {
         onClose={resetState}
       />
 
-      <main className="flex-1 md:pl-[76px] pb-24 md:pb-10 flex flex-col">
+      <main className="flex-1 md:pl-[180px] pb-24 md:pb-10 flex flex-col">
         <div className="max-w-[1260px] mx-auto w-full px-4 sm:px-6 lg:px-10 pt-6 sm:pt-10 flex-1 flex flex-col justify-center gap-8">
           <div className="flex items-center justify-between gap-4">
             <div>

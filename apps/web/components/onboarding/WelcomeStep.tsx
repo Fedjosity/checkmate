@@ -3,12 +3,15 @@
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { useAuth } from "@/hooks/useAuth";
+import { markOnboardingComplete } from "@/lib/auth/authGuards";
 
 export function WelcomeStep() {
   const router = useRouter();
+  const { user } = useAuth();
 
   const handleFinish = (destination: "/play" | "/dashboard") => {
-    localStorage.setItem("onboarding_complete", "true");
+    markOnboardingComplete(user?.uid);
     router.push(destination);
   };
 

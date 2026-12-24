@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Chessboard } from "react-chessboard";
 import { cn } from "@/lib/utils/cn";
 import { CHECKMATE_BOARD_THEME, BOARD_HIGHLIGHT_STYLES } from "./boardTheme";
@@ -25,17 +25,48 @@ export function CheckMateBoard({
   animationDuration = 180,
   ...chessboardProps
 }: CheckMateBoardProps) {
-  const safeBoardWidth =
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [measuredWidth, setMeasuredWidth] = useState<number>(480);
+
+  const explicitWidth =
     typeof boardWidthPx === "number" && Number.isFinite(boardWidthPx) && boardWidthPx > 0
       ? Math.max(200, Math.round(boardWidthPx))
       : undefined;
 
+  useEffect(() => {
+    if (explicitWidth !== undefined) return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    const update = (width?: number) => {
+      const next = Math.floor(width ?? el.clientWidth);
+      if (next >= 200) {
+        setMeasuredWidth(next);
+      }
+    };
+
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      update(entries[0]?.contentRect.width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [explicitWidth]);
+
+  const safeBoardWidth = explicitWidth ?? measuredWidth;
+
   return (
     <div
-      className={cn("relative overflow-hidden rounded-[4px]", containerClassName)}
+      ref={containerRef}
+      className={cn(
+        "relative overflow-hidden rounded-[4px]",
+        explicitWidth === undefined && "aspect-square",
+        containerClassName
+      )}
       style={{
-        width: safeBoardWidth ?? "100%",
-        height: safeBoardWidth ?? undefined,
+        width: explicitWidth ?? "100%",
+        height: explicitWidth ?? undefined,
         backgroundColor: CHECKMATE_BOARD_THEME.canvasBg,
       }}
     >

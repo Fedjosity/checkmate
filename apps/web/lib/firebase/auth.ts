@@ -34,10 +34,13 @@ export const sendVerificationEmail = () => {
   return Promise.reject(new Error("No user signed in"));
 };
 
-export const getFirebaseToken = async (): Promise<string | null> => {
+export const getFirebaseToken = async (
+  forceRefresh = false
+): Promise<string | null> => {
+  await auth.authStateReady();
   const user = auth.currentUser;
   if (!user) return null;
-  return user.getIdToken();
+  return user.getIdToken(forceRefresh);
 };
 
 export const onAuthStateChange = (

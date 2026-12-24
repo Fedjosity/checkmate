@@ -28,7 +28,7 @@ const RAIL_ITEMS: RailItem[] = [
   { label: "Tournaments", mobileLabel: "Brackets", href: "/tournaments", assetSrc: "/assets/icon-tournaments.jpg", icon: "tournaments", showOnMobile: true },
   { label: "Play vs AI", mobileLabel: "AI", href: "/play?mode=ai", assetSrc: "/assets/icon-play-ai.jpg", icon: "ai", showOnMobile: false },
   { label: "Leaderboard", mobileLabel: "Ranks", href: "/leaderboard", icon: "leaderboard", showOnMobile: true },
-  { label: "Wallet", mobileLabel: "Wallet", href: "/wallet", icon: "wallet", showOnMobile: true },
+  { label: "Wallet", mobileLabel: "Wallet", href: "/wallet", assetSrc: "/assets/icon-wallet.jpg", icon: "wallet", showOnMobile: true },
   { label: "Profile", mobileLabel: "Profile", href: "/profile/me", icon: "profile", showOnMobile: true },
 ];
 
@@ -56,7 +56,7 @@ function FallbackGlyph({ name }: { name: RailItem["icon"] }) {
 
 export function GameRail() {
   const pathname = usePathname();
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, isLoading } = useAuth();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   const mobileItems = RAIL_ITEMS.filter((item) => item.showOnMobile);
@@ -123,7 +123,9 @@ export function GameRail() {
         </div>
 
         {/* Bottom Rail Auth Actions */}
-        {mounted && isAuthenticated && user ? (
+        {!mounted || isLoading ? (
+          <div className="min-h-[48px] rounded-[6px] bg-[#1E222B]/60 animate-pulse" aria-hidden="true" />
+        ) : isAuthenticated && user ? (
           <Link
             href="/profile/me"
             className="min-h-[48px] px-2.5 py-2 rounded-[6px] bg-[#1E222B] hover:bg-[#252A36] flex items-center gap-2.5 transition-colors"

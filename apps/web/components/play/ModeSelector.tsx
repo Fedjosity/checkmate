@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { GAME_MODES } from "@/lib/constants/gameModes";
 import { useAuth } from "@/hooks/useAuth";
 import { useMatchmaking } from "@/hooks/useMatchmaking";
@@ -15,6 +15,13 @@ import { TIME_CONTROL_PRESETS, NO_TIMER_ID } from "@checkmate/shared-types";
 const BOT_DIFFICULTIES = ["novice", "casual", "intermediate", "advanced", "grandmaster"];
 const BOT_COLORS = ["random", "white", "black"];
 
+const TC_PARAM_MAP: Record<string, string> = {
+  bullet: "1+0",
+  blitz: "3+0",
+  rapid: "10+0",
+  classic: "30+0",
+};
+
 // Group presets for display
 const groupedPresets = {
   Bullet: TIME_CONTROL_PRESETS.filter(tc => tc.category === 'bullet'),
@@ -24,11 +31,26 @@ const groupedPresets = {
 
 export function ModeSelector() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { user, availableBalance } = useAuth();
   const { joinQueue } = useMatchmaking();
 
-  const [expandedMode, setExpandedMode] = useState<string>("play_online");
-  const [timeControlId, setTimeControlId] = useState<string>("3+2");
+  const initialMode = searchParams.get("mode") === "ai" ? "bot" : "play_online";
+  const tcParam = searchParams.get("tc")?.toLowerCase();
+  const initialTc = (tcParam && TC_PARAM_MAP[tcParam]) || "3+2";
+
+  const [expandedMode, setExpandedMode] = useState<string>(initialMode);
+  const [timeControlId, setTimeControlId] = useState<string>(initialTc);
+
+  useEffect(() => {
+    const modeParam = searchParams.get("mode");
+    setExpandedMode(modeParam === "ai" ? "bot" : "play_online");
+
+    const nextTcParam = searchParams.get("tc")?.toLowerCase();
+    if (nextTcParam && TC_PARAM_MAP[nextTcParam]) {
+      setTimeControlId(TC_PARAM_MAP[nextTcParam]);
+    }
+  }, [searchParams]);
   
   // Bot specific state
   const [botDifficulty, setBotDifficulty] = useState<string>("casual");
@@ -58,8 +80,12 @@ export function ModeSelector() {
         setIsStartingBot(true);
         const { gameId } = await createBotGame(botDifficulty, timeControlId, botColor);
         router.push(`/game/${gameId}`);
-      } catch (err: any) {
-        toast.error(err.message || "Failed to start bot game");
+      } catch (err: unknown) {
+        const message =
+          err && typeof err === "object" && "message" in err && typeof err.message === "string"
+            ? err.message
+            : "Failed to start bot game";
+        toast.error(message);
         setIsStartingBot(false);
       }
       return;
@@ -81,7 +107,9 @@ export function ModeSelector() {
       return;
     }
 
-    joinQueue(modeKey as any, timeControlId, finalStake);
+    if (modeKey === "play_online" || modeKey === "competitive" || modeKey === "online_pro") {
+      joinQueue(modeKey, timeControlId, finalStake);
+    }
   };
 
   return (
@@ -147,7 +175,7 @@ export function ModeSelector() {
                               key={tc.id}
                               onClick={() => setTimeControlId(tc.id)}
                               className={cn(
-                                "px-3 py-1.5 rounded-lg border text-sm font-medium transition-colors",
+                                "min-h-[44px] px-3.5 py-2 rounded-lg border text-sm font-medium transition-colors",
                                 timeControlId === tc.id
                                   ? "bg-white/10 border-white/20 text-white"
                                   : "bg-transparent border-border/50 text-muted hover:border-white/20 hover:text-white"
@@ -167,7 +195,7 @@ export function ModeSelector() {
                         <button
                           onClick={() => setTimeControlId(NO_TIMER_ID)}
                           className={cn(
-                            "px-3 py-1.5 rounded-lg border text-sm font-medium transition-colors",
+                            "min-h-[44px] px-3.5 py-2 rounded-lg border text-sm font-medium transition-colors",
                             timeControlId === NO_TIMER_ID
                               ? "bg-white/10 border-white/20 text-white"
                               : "bg-transparent border-border/50 text-muted hover:border-white/20 hover:text-white"
@@ -182,13 +210,13 @@ export function ModeSelector() {
 
                 {/* Bot Settings */}
                 {key === "bot" && (
-                  <div className="grid grid-cols-2 gap-6 mb-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6 mb-6">
                     <div>
                       <label className="text-xs font-label-caps text-on-surface-variant mb-3 block">
                         Difficulty
                       </label>
                       <select 
-                        className="w-full bg-surface border border-border/50 rounded-lg px-4 py-2.5 text-white text-sm outline-none focus:border-white/30"
+                        className="w-full min-h-[44px] bg-surface border border-border/50 rounded-lg px-4 py-2.5 text-white text-sm outline-none focus:border-white/30"
                         value={botDifficulty}
                         onChange={(e) => setBotDifficulty(e.target.value)}
                       >
@@ -202,7 +230,7 @@ export function ModeSelector() {
                         Play As
                       </label>
                       <select 
-                        className="w-full bg-surface border border-border/50 rounded-lg px-4 py-2.5 text-white text-sm outline-none focus:border-white/30"
+                        className="w-full min-h-[44px] bg-surface border border-border/50 rounded-lg px-4 py-2.5 text-white text-sm outline-none focus:border-white/30"
                         value={botColor}
                         onChange={(e) => setBotColor(e.target.value)}
                       >
@@ -227,7 +255,7 @@ export function ModeSelector() {
                           key={tier}
                           onClick={() => setStakeAmount(tier)}
                           className={cn(
-                            "px-4 py-2 rounded-lg border text-sm font-bold transition-all",
+                            "min-h-[44px] px-4 py-2 rounded-lg border text-sm font-bold transition-all",
                             stakeAmount === tier
                               ? "bg-gold/20 border-gold text-gold luxury-glow"
                               : "bg-transparent border-border/50 text-muted hover:border-gold/30 hover:text-gold"

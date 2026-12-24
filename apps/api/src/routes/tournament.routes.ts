@@ -1,5 +1,11 @@
 import { Router } from 'express';
-import { requireAuth } from '../middleware/auth.middleware';
+import { requireAuth, optionalAuth } from '../middleware/auth.middleware';
+import {
+  tournamentReadLimiter,
+  tournamentCreateLimiter,
+  tournamentRegisterLimiter,
+  tournamentMutationLimiter,
+} from '../middleware/rateLimit.middleware';
 import { validateRequest } from '../middleware/validate.middleware';
 import { tournamentController } from '../controllers/tournament.controller';
 import {
@@ -9,17 +15,24 @@ import {
 
 const router = Router();
 
-// Public discovery
-router.get('/', tournamentController.list);
-router.get('/:id', tournamentController.getById);
+// Public discovery (Redis-rate-limited per IP; optionalAuth enables ?tab=mine)
+router.get('/', tournamentReadLimiter, optionalAuth, tournamentController.list);
+router.get('/:id', tournamentReadLimiter, tournamentController.getById);
 
-// Protected mutations
-router.post('/', requireAuth, validateRequest(createTournamentSchema), tournamentController.create);
-router.post('/:id/register', requireAuth, tournamentController.register);
-router.post('/:id/start', requireAuth, tournamentController.start);
+// Protected mutations (authenticated + Redis-rate-limited per user)
+router.post(
+  '/',
+  requireAuth,
+  tournamentCreateLimiter,
+  validateRequest(createTournamentSchema),
+  tournamentController.create
+);
+router.post('/:id/register', requireAuth, tournamentRegisterLimiter, tournamentController.register);
+router.post('/:id/start', requireAuth, tournamentMutationLimiter, tournamentController.start);
 router.post(
   '/:id/matches/:matchId/result',
   requireAuth,
+  tournamentMutationLimiter,
   validateRequest(recordTournamentMatchResultSchema),
   tournamentController.recordResult
 );

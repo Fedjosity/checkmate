@@ -1,39 +1,79 @@
 "use client";
 
 import { useEffect } from "react";
+import type { User } from "@checkmate/shared-types";
 import { onAuthStateChange } from "@/lib/firebase/auth";
 import { getMe } from "@/lib/api/auth";
 import { useAuthStore } from "@/store/auth.store";
-import { Spinner } from "@/components/ui/Spinner";
+
+interface GetMeResponse {
+  data?: {
+    user?: User;
+  };
+}
+
+function getHttpStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== "object") return undefined;
+  const record = err as Record<string, unknown>;
+  if (typeof record.statusCode === "number") return record.statusCode;
+  if (typeof record.status === "number") return record.status;
+  const response = record.response as Record<string, unknown> | undefined;
+  if (response && typeof response.status === "number") return response.status;
+  return undefined;
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const { isLoading, setUser, setLoading, clear } = useAuthStore();
+  const { setUser, setLoading, clear } = useAuthStore();
 
   useEffect(() => {
+    let active = true;
+
     const unsubscribe = onAuthStateChange(async (firebaseUser) => {
-      if (firebaseUser) {
-        try {
-          const response: any = await getMe();
-          setUser(response.data.user);
-        } catch {
-          // User exists in Firebase but not in our DB yet (pre-registration)
+      if (!active) return;
+
+      if (!firebaseUser) {
+        clear();
+        return;
+      }
+
+      const currentStoredUser = useAuthStore.getState().user;
+      if (!currentStoredUser || currentStoredUser.uid !== firebaseUser.uid) {
+        setLoading(true);
+      }
+
+      try {
+        const response = (await getMe()) as unknown as GetMeResponse;
+        const dbUser = response?.data?.user ?? null;
+        if (!active) return;
+
+        if (dbUser) {
+          setUser(dbUser);
+        } else {
+          clear();
+        }
+      } catch (err: unknown) {
+        if (!active) return;
+        const status = getHttpStatus(err);
+        // Always clear on explicit auth rejection (revoked/deleted session)
+        if (status === 401 || status === 403) {
+          clear();
+          return;
+        }
+        // Only preserve matching stored user on transient errors; clear mismatched accounts
+        const stored = useAuthStore.getState().user;
+        if (!stored || stored.uid !== firebaseUser.uid) {
+          clear();
+        } else {
           setLoading(false);
         }
-      } else {
-        clear();
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [setUser, setLoading, clear]);
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <Spinner size="lg" className="text-primary" />
-      </div>
-    );
-  }
 
   return <>{children}</>;
 }

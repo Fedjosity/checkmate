@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -8,9 +8,11 @@ import { z } from "zod";
 import Link from "next/link";
 import Image from "next/image";
 import { toast } from "sonner";
+import type { User } from "@checkmate/shared-types";
 import { signInWithEmail, signInWithGoogle } from "@/lib/firebase/auth";
 import { getMe, registerUser } from "@/lib/api/auth";
-import { useAuthStore } from "@/store/auth.store";
+import { getPostAuthRedirectPath } from "@/lib/auth/authGuards";
+import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import GoogleIcon from "@mui/icons-material/Google";
@@ -32,9 +34,15 @@ const firebaseErrorMap: Record<string, string> = {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { setUser } = useAuthStore();
+  const { user: currentUser, isAuthenticated, isLoading: isAuthLoading, setUser } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+
+  useEffect(() => {
+    if (!isAuthLoading && isAuthenticated && currentUser) {
+      router.replace(getPostAuthRedirectPath(currentUser));
+    }
+  }, [isAuthLoading, isAuthenticated, currentUser, router]);
 
   const {
     register,
@@ -44,29 +52,23 @@ export default function LoginPage() {
     resolver: zodResolver(loginSchema),
   });
 
-  const handleRedirect = (user: any) => {
-    if (!user.emailVerified) {
-      router.replace("/onboarding");
-      return;
-    }
-    const done = localStorage.getItem("onboarding_complete");
-    if (!done) {
-      router.replace("/onboarding");
-    } else {
-      router.replace("/dashboard");
-    }
+  const handleRedirect = (user: User) => {
+    router.replace(getPostAuthRedirectPath(user));
   };
 
   const onSubmit = async (data: LoginForm) => {
     setIsLoading(true);
     try {
       await signInWithEmail(data.email, data.password);
-      const response: any = await getMe();
+      const response = (await getMe()) as unknown as { data: { user: User } };
       const user = response.data.user;
       setUser(user);
       handleRedirect(user);
-    } catch (err: any) {
-      const code = err?.code || "";
+    } catch (err: unknown) {
+      const code =
+        err && typeof err === "object" && "code" in err && typeof err.code === "string"
+          ? err.code
+          : "";
       const message =
         firebaseErrorMap[code] || "Sign in failed. Please try again.";
       toast.error(message);
@@ -92,13 +94,17 @@ export default function LoginPage() {
         // User may already exist — that's fine
       }
 
-      const response: any = await getMe();
+      const response = (await getMe()) as unknown as { data: { user: User } };
       const user = response.data.user;
       setUser(user);
       handleRedirect(user);
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const code =
+        err && typeof err === "object" && "code" in err && typeof err.code === "string"
+          ? err.code
+          : "";
       const message =
-        err?.code === "auth/popup-closed-by-user"
+        code === "auth/popup-closed-by-user"
           ? "Sign in cancelled."
           : "Google sign in failed. Please try again.";
       toast.error(message);

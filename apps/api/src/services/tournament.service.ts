@@ -12,11 +12,31 @@ import { db } from '../config/firebase.config';
 import { env } from '../config/env.config';
 import { AppError } from '../utils/errors';
 import { logger } from '../utils/logger';
+import { redisService } from './redis.service';
 
 const TOURNAMENTS_COLLECTION = 'tournaments';
 const USERS_COLLECTION = 'users';
 const TRANSACTIONS_COLLECTION = 'transactions';
 const DEFAULT_MIN_PLAYERS = 4;
+const TOURNAMENT_LIST_CACHE_BASE_TTL_SECONDS = 30;
+const TOURNAMENT_LIST_CACHE_JITTER_SECONDS = 15;
+const TOURNAMENT_LIST_VERSION_KEY = 'tournaments:list:ver';
+
+async function getTournamentListCacheVersion(): Promise<string> {
+  try {
+    return (await redisService.get(TOURNAMENT_LIST_VERSION_KEY)) || '0';
+  } catch {
+    return '0';
+  }
+}
+
+async function bumpTournamentListCacheVersion(): Promise<void> {
+  try {
+    await redisService.incrWithExpire(TOURNAMENT_LIST_VERSION_KEY, 0);
+  } catch {
+    // Non-fatal: cache naturally expires after TOURNAMENT_LIST_CACHE_TTL_SECONDS
+  }
+}
 
 interface UserDocShape {
   displayName?: string;
@@ -283,6 +303,7 @@ export const tournamentService = {
       return tournament;
     });
 
+    await bumpTournamentListCacheVersion();
     logger.info('Tournament created', { tournamentId: created.id, creatorUid, fundingMode: created.fundingMode });
     return created;
   },
@@ -293,6 +314,22 @@ export const tournamentService = {
     limit: number;
     uid?: string;
   }): Promise<Tournament[]> {
+    const isCacheable = options.tab !== 'mine';
+    let cacheKey: string | null = null;
+
+    if (isCacheable) {
+      const version = await getTournamentListCacheVersion();
+      cacheKey = `tournaments:list:v${version}:${options.tab}:${options.status ?? 'any'}:${options.limit}`;
+      const cached = await redisService.get(cacheKey);
+      if (cached) {
+        try {
+          return JSON.parse(cached) as Tournament[];
+        } catch {
+          // Ignore corrupted cache entry and fetch fresh from Firestore
+        }
+      }
+    }
+
     let query: FirebaseFirestore.Query = db.collection(TOURNAMENTS_COLLECTION);
 
     if (options.tab === 'official') {
@@ -310,9 +347,38 @@ export const tournamentService = {
       query = query.where('status', '==', options.status);
     }
 
-    const snap = await query.limit(options.limit).get();
-    const list = snap.docs.map((doc) => doc.data() as Tournament);
-    return list.sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
+    let list: Tournament[];
+    let usedFallback = false;
+    try {
+      const snap = await query.orderBy('startsAt', 'asc').limit(options.limit).get();
+      list = snap.docs.map((doc) => doc.data() as Tournament);
+    } catch (err: unknown) {
+      const grpcCode =
+        err && typeof err === 'object' && 'code' in err ? (err as { code?: unknown }).code : undefined;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (grpcCode === 9 || msg.includes('FAILED_PRECONDITION') || msg.includes('requires an index')) {
+        usedFallback = true;
+        logger.warn('Firestore composite index building/missing for listTournaments; falling back to in-memory sort', {
+          tab: options.tab,
+          status: options.status,
+        });
+        const snap = await query.limit(options.limit).get();
+        list = snap.docs
+          .map((doc) => doc.data() as Tournament)
+          .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
+      } else {
+        throw err;
+      }
+    }
+
+    if (cacheKey && !usedFallback) {
+      const ttlWithJitter =
+        TOURNAMENT_LIST_CACHE_BASE_TTL_SECONDS +
+        Math.floor(Math.random() * TOURNAMENT_LIST_CACHE_JITTER_SECONDS);
+      await redisService.set(cacheKey, JSON.stringify(list), ttlWithJitter);
+    }
+
+    return list;
   },
 
   async getTournamentById(tournamentId: string): Promise<Tournament> {
@@ -331,7 +397,7 @@ export const tournamentService = {
       .doc(`${tournamentId}_${uid}_entry`);
     const nowIso = new Date().toISOString();
 
-    return db.runTransaction(async (tx) => {
+    const registered = await db.runTransaction(async (tx) => {
       const [tourneySnap, userSnap, existingEntrySnap] = await Promise.all([
         tx.get(tournamentRef),
         tx.get(userRef),
@@ -419,6 +485,8 @@ export const tournamentService = {
 
       return updatedTournament;
     });
+    await bumpTournamentListCacheVersion();
+    return registered;
   },
 
   async startOrCancelTournament(tournamentId: string, actorUid: string): Promise<Tournament> {
@@ -476,11 +544,13 @@ export const tournamentService = {
     });
 
     if (preCheck.action === 'started') {
+      await bumpTournamentListCacheVersion();
       return preCheck.tournament;
     }
 
     // Low-contention idempotent per-entrant refunds (avoids 64-doc single-transaction contention)
     await this.refundCancelledTournament(preCheck.tournament);
+    await bumpTournamentListCacheVersion();
     return this.getTournamentById(tournamentId);
   },
 
@@ -568,7 +638,7 @@ export const tournamentService = {
     const actorRef = db.collection(USERS_COLLECTION).doc(actorUid);
     const nowIso = new Date().toISOString();
 
-    return db.runTransaction(async (tx) => {
+    const updated = await db.runTransaction(async (tx) => {
       const [snap, actorSnap] = await Promise.all([tx.get(tournamentRef), tx.get(actorRef)]);
       if (!snap.exists) {
         throw new AppError('Tournament not found', 404);
@@ -712,5 +782,7 @@ export const tournamentService = {
 
       return settled;
     });
+    await bumpTournamentListCacheVersion();
+    return updated;
   },
 };

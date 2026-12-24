@@ -75,7 +75,7 @@ export function SearchingModal({ state, matchData, onCancel, onClose }: Searchin
               !
             </div>
             <h2 className="text-2xl font-display text-white mb-2">Search Timeout</h2>
-            <p className="text-muted mb-6">We couldn't find a suitable match. Your Crowns have been returned.</p>
+            <p className="text-muted mb-6">We couldn&apos;t find a suitable match. Your Crowns have been returned.</p>
             <Button variant="primary" onClick={onClose}>
               Close
             </Button>

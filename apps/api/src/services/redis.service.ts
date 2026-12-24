@@ -29,7 +29,8 @@ export interface LiveGameState {
   createdAt: number;
 }
 
-// In-memory fallback for local dev when Redis server is offline
+// In-memory fallback for local dev when Redis server is offline (bounded to prevent memory leaks)
+const MAX_MEMORY_STORE_ENTRIES = 10_000;
 const memoryStore = new Map<string, { value: string; expiresAt?: number }>();
 
 class RedisService {
@@ -72,19 +73,28 @@ class RedisService {
       this.client.on('connect', () => {
         this.isConnected = true;
       });
-    } catch (e: any) {
+    } catch (err: unknown) {
       this.isConnected = false;
-      logger.warn('Failed to initialize Redis client, using in-memory store fallback.');
+      logger.warn('Failed to initialize Redis client, using in-memory store fallback.', {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
-  private cleanMemoryStore() {
+  private enforceMemoryCap() {
+    if (memoryStore.size < MAX_MEMORY_STORE_ENTRIES) return;
     const now = Date.now();
-    memoryStore.forEach((item, key) => {
+    memoryStore.forEach((item, k) => {
       if (item.expiresAt && item.expiresAt <= now) {
-        memoryStore.delete(key);
+        memoryStore.delete(k);
       }
     });
+    if (memoryStore.size >= MAX_MEMORY_STORE_ENTRIES) {
+      const oldestKey = memoryStore.keys().next().value;
+      if (oldestKey !== undefined) {
+        memoryStore.delete(oldestKey);
+      }
+    }
   }
 
   async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
@@ -96,11 +106,15 @@ class RedisService {
           await this.client.set(key, value);
         }
         return;
-      } catch (err) {
-        // Fallback to memory
+      } catch (err: unknown) {
+        logger.debug('Redis SET fallback to memory', {
+          key,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
 
+    this.enforceMemoryCap();
     const expiresAt = ttlSeconds ? Date.now() + ttlSeconds * 1000 : undefined;
     memoryStore.set(key, { value, expiresAt });
   }
@@ -109,12 +123,14 @@ class RedisService {
     if (this.isConnected && this.client) {
       try {
         return await this.client.get(key);
-      } catch (err) {
-        // Fallback to memory
+      } catch (err: unknown) {
+        logger.debug('Redis GET fallback to memory', {
+          key,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
 
-    this.cleanMemoryStore();
     const item = memoryStore.get(key);
     if (!item) return null;
     if (item.expiresAt && item.expiresAt <= Date.now()) {
@@ -129,11 +145,56 @@ class RedisService {
       try {
         await this.client.del(key);
         return;
-      } catch (err) {
-        // Fallback
+      } catch (err: unknown) {
+        logger.debug('Redis DEL fallback to memory', {
+          key,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
     memoryStore.delete(key);
+  }
+
+  /**
+   * Atomically increments a counter key with a fixed-window TTL.
+   * Uses a Redis transaction (INCR + EXPIRE NX) so keys cannot be stranded without TTL.
+   */
+  async incrWithExpire(key: string, ttlSeconds: number): Promise<number> {
+    if (this.isConnected && this.client) {
+      try {
+        if (ttlSeconds > 0) {
+          const results = await this.client
+            .multi()
+            .incr(key)
+            .expire(key, ttlSeconds, 'NX')
+            .exec();
+          const count = results?.[0]?.[1];
+          if (typeof count === 'number') {
+            return count;
+          }
+        } else {
+          return await this.client.incr(key);
+        }
+      } catch (err: unknown) {
+        logger.debug('Redis INCR fallback to memory', {
+          key,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    const now = Date.now();
+    const existing = memoryStore.get(key);
+    if (!existing || (existing.expiresAt && existing.expiresAt <= now)) {
+      this.enforceMemoryCap();
+      const expiresAt = ttlSeconds > 0 ? now + ttlSeconds * 1000 : undefined;
+      memoryStore.set(key, { value: '1', expiresAt });
+      return 1;
+    }
+
+    const next = (parseInt(existing.value, 10) || 0) + 1;
+    memoryStore.set(key, { value: String(next), expiresAt: existing.expiresAt });
+    return next;
   }
 
   // --- Live Game Helpers ---

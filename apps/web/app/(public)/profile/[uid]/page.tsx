@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getPublicProfile, getUserGameHistory, getHeadToHead } from "@/lib/api/users";
 import { useAuth } from "@/hooks/useAuth";
 import { PublicUser, GameArchiveEntry, HeadToHeadStats, rpToRank, getRankProgress } from "@checkmate/shared-types";
@@ -23,6 +24,7 @@ import LoginIcon from "@mui/icons-material/Login";
 
 export default function UserProfilePage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const params = useParams();
   const rawUid = params?.uid as string | undefined;
   const { user: authUser, isLoading: isAuthLoading, isAuthenticated } = useAuth();
@@ -30,71 +32,51 @@ export default function UserProfilePage() {
   const isOwnProfile = !rawUid || rawUid === "me" || (!!authUser?.uid && rawUid === authUser.uid);
   const targetUid = isOwnProfile ? authUser?.uid : rawUid;
 
-  const [profile, setProfile] = useState<PublicUser | null>(
-    isOwnProfile && authUser ? (authUser as unknown as PublicUser) : null
-  );
-  const [games, setGames] = useState<GameArchiveEntry[]>([]);
-  const [h2h, setH2h] = useState<HeadToHeadStats | null>(null);
-  const [isLoading, setIsLoading] = useState(!profile);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 
-  // Sync auth user to profile state when viewing own profile
-  useEffect(() => {
-    if (isOwnProfile && authUser) {
-      setProfile((prev) => prev || (authUser as unknown as PublicUser));
-    }
-  }, [isOwnProfile, authUser]);
+  const profileQuery = useQuery({
+    queryKey: ["public-profile", targetUid],
+    enabled: Boolean(targetUid),
+    staleTime: 30_000,
+    queryFn: async () => {
+      const profRes = await getPublicProfile(targetUid!);
+      return (profRes as unknown as { data?: { user?: PublicUser } })?.data?.user ?? null;
+    },
+  });
 
-  const fetchProfileData = async () => {
-    if (!targetUid) {
-      if (!isAuthLoading && !authUser) {
-        setIsLoading(false);
-      }
-      return;
-    }
+  const gamesQuery = useQuery({
+    queryKey: ["user-games", targetUid],
+    enabled: Boolean(targetUid),
+    staleTime: 30_000,
+    queryFn: async () => {
+      const gamesRes = await getUserGameHistory(targetUid!, 20);
+      return (gamesRes as unknown as { data?: { games?: GameArchiveEntry[] } })?.data?.games ?? [];
+    },
+  });
 
-    try {
-      const [profRes, gamesRes] = await Promise.all([
-        getPublicProfile(targetUid),
-        getUserGameHistory(targetUid, 20),
-      ]);
+  const h2hQuery = useQuery({
+    queryKey: ["user-h2h", targetUid, authUser?.uid],
+    enabled: Boolean(targetUid && !isOwnProfile && authUser?.uid),
+    staleTime: 30_000,
+    queryFn: async () => {
+      const h2hRes = await getHeadToHead(targetUid!, authUser!.uid);
+      return (h2hRes as unknown as { data?: { stats?: HeadToHeadStats } })?.data?.stats ?? null;
+    },
+  });
 
-      if (profRes.data?.data?.user) {
-        setProfile(profRes.data.data.user);
-      }
+  const profile: PublicUser | null =
+    profileQuery.data ?? (isOwnProfile && authUser ? (authUser as unknown as PublicUser) : null);
+  const games = gamesQuery.data ?? [];
+  const h2h = h2hQuery.data ?? null;
+  const isLoading = (isOwnProfile && isAuthLoading) || (Boolean(targetUid) && profileQuery.isLoading);
 
-      if (gamesRes.data?.data?.games) {
-        setGames(gamesRes.data.data.games);
-      }
-
-      // If viewing another player while authenticated, fetch H2H stats
-      if (!isOwnProfile && authUser?.uid) {
-        try {
-          const h2hRes = await getHeadToHead(targetUid, authUser.uid);
-          if (h2hRes.data?.data?.stats) {
-            setH2h(h2hRes.data.data.stats);
-          }
-        } catch {
-          // Non-blocking H2H failure
-        }
-      }
-    } catch (err) {
-      console.error("Failed to load user profile", err);
-    } finally {
-      setIsLoading(false);
-    }
+  const handleProfileUpdated = () => {
+    void queryClient.invalidateQueries({ queryKey: ["public-profile", targetUid] });
+    void queryClient.invalidateQueries({ queryKey: ["user-games", targetUid] });
   };
 
-  useEffect(() => {
-    if (targetUid) {
-      fetchProfileData();
-    } else if (!isAuthLoading) {
-      setIsLoading(false);
-    }
-  }, [targetUid, isAuthLoading]);
-
   // Auth is still hydrating or profile initial load
-  if (isLoading && isAuthLoading) {
+  if (isLoading) {
     return (
       <div className="min-h-screen bg-background text-white py-12 px-4 max-w-6xl mx-auto space-y-8 animate-pulse">
         <div className="h-64 rounded-3xl bg-surface/60 border border-border/40" />
@@ -123,13 +105,13 @@ export default function UserProfilePage() {
         <div className="flex items-center gap-3">
           <Link
             href="/login"
-            className="px-6 py-2.5 bg-gold text-background hover:bg-gold-light font-bold text-sm rounded-xl shadow-[0_0_20px_rgba(201,168,76,0.3)] transition-all"
+            className="min-h-[44px] inline-flex items-center justify-center px-6 py-2.5 bg-gold text-background hover:bg-gold-light font-bold text-sm rounded-xl shadow-[0_0_20px_rgba(201,168,76,0.3)] transition-all"
           >
             Sign In
           </Link>
           <Link
             href="/leaderboard"
-            className="px-6 py-2.5 bg-surface hover:bg-surface-light border border-border text-white text-sm font-semibold rounded-xl transition-all"
+            className="min-h-[44px] inline-flex items-center justify-center px-6 py-2.5 bg-surface hover:bg-surface-light border border-border text-white text-sm font-semibold rounded-xl transition-all"
           >
             Explore Leaderboard
           </Link>
@@ -138,12 +120,12 @@ export default function UserProfilePage() {
     );
   }
 
-  if (!profile && !targetUid) {
+  if (!profile) {
     return (
       <div className="min-h-[70vh] bg-background text-white flex flex-col items-center justify-center p-6 text-center">
         <h2 className="text-2xl font-bold font-headline mb-2">Player Not Found</h2>
         <p className="text-sm text-on-surface-variant mb-6">The requested player profile does not exist or has been removed.</p>
-        <Link href="/leaderboard" className="px-6 py-2.5 bg-gold text-background font-bold rounded-xl">
+        <Link href="/leaderboard" className="min-h-[44px] inline-flex items-center justify-center px-6 py-2.5 bg-gold text-background font-bold rounded-xl">
           Back to Leaderboard
         </Link>
       </div>
@@ -458,7 +440,7 @@ export default function UserProfilePage() {
 
                       <Link
                         href={`/game/${g.id}`}
-                        className="px-3.5 py-1.5 rounded-lg bg-surface-light hover:bg-gold/20 text-slate-200 hover:text-gold border border-border/60 text-xs font-mono transition-colors"
+                        className="min-h-[44px] inline-flex items-center justify-center px-3.5 py-2 rounded-lg bg-surface-light hover:bg-gold/20 text-slate-200 hover:text-gold border border-border/60 text-xs font-mono transition-colors"
                       >
                         Review Game →
                       </Link>
@@ -475,7 +457,7 @@ export default function UserProfilePage() {
       <EditProfileModal
         isOpen={isEditModalOpen}
         onClose={() => setIsEditModalOpen(false)}
-        onProfileUpdated={fetchProfileData}
+        onProfileUpdated={handleProfileUpdated}
       />
     </div>
   );

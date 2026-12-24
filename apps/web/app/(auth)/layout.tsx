@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
+import { needsOnboarding } from "@/lib/auth/authGuards";
 import { Spinner } from "@/components/ui/Spinner";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useUIStore } from "@/store/ui.store";
@@ -30,13 +31,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
     if (isAuthenticated && user) {
       if (pathname === "/onboarding") return;
 
-      if (!user.emailVerified) {
-        router.replace("/onboarding");
-        return;
-      }
-
-      const done = localStorage.getItem("onboarding_complete");
-      if (!done) {
+      if (needsOnboarding(user)) {
         router.replace("/onboarding");
       }
     }

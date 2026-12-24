@@ -26,10 +26,10 @@ const ConfirmationContent = () => {
           Registration Confirmed
         </div>
         <h1 className="font-headline-md text-headline-md text-text-primary mb-2">
-          You're in the Queue
+          You&apos;re in the Queue
         </h1>
         <p className="text-text-muted font-body-md max-w-sm mx-auto">
-          We've sent a confirmation to{" "}
+          We&apos;ve sent a confirmation to{" "}
           <strong className="text-text-primary">{email}</strong>.
         </p>
       </div>

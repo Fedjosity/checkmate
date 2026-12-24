@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -8,9 +8,11 @@ import { z } from "zod";
 import Link from "next/link";
 import Image from "next/image";
 import { toast } from "sonner";
+import type { User } from "@checkmate/shared-types";
 import { signUpWithEmail, signInWithGoogle } from "@/lib/firebase/auth";
 import { getMe, registerUser } from "@/lib/api/auth";
-import { useAuthStore } from "@/store/auth.store";
+import { getPostAuthRedirectPath } from "@/lib/auth/authGuards";
+import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Checkbox } from "@/components/ui/Checkbox";
@@ -78,9 +80,15 @@ function PasswordStrengthBar({ password }: { password: string }) {
 
 export default function RegisterPage() {
   const router = useRouter();
-  const { setUser } = useAuthStore();
+  const { user: currentUser, isAuthenticated, isLoading: isAuthLoading, setUser } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+
+  useEffect(() => {
+    if (!isAuthLoading && isAuthenticated && currentUser) {
+      router.replace(getPostAuthRedirectPath(currentUser));
+    }
+  }, [isAuthLoading, isAuthenticated, currentUser, router]);
 
   const {
     register,
@@ -101,16 +109,17 @@ export default function RegisterPage() {
         email: data.email,
       });
 
-      const response: any = await getMe();
+      const response = (await getMe()) as unknown as { data: { user: User } };
       setUser(response.data.user);
       router.replace("/onboarding");
-    } catch (err: any) {
-      const code = err?.code || "";
+    } catch (err: unknown) {
+      const errObj = err && typeof err === "object" ? (err as Record<string, unknown>) : {};
+      const code = typeof errObj.code === "string" ? errObj.code : "";
+      const errMsg = typeof errObj.message === "string" ? errObj.message : "";
       const message =
         firebaseErrorMap[code] ||
-        err?.message ||
+        errMsg ||
         "Registration failed. Try again.";
-      console.error("Registration Error: ", err);
       toast.error(message);
     } finally {
       setIsLoading(false);
@@ -131,19 +140,17 @@ export default function RegisterPage() {
       } catch {
         // Already exists — fine
       }
-      const response: any = await getMe();
-      setUser(response.data.user);
-
+      const response = (await getMe()) as unknown as { data: { user: User } };
       const user = response.data.user;
-      if (!user.emailVerified) {
-        router.replace("/onboarding");
-      } else {
-        const done = localStorage.getItem("onboarding_complete");
-        router.replace(done ? "/dashboard" : "/onboarding");
-      }
-    } catch (err: any) {
+      setUser(user);
+      router.replace(getPostAuthRedirectPath(user));
+    } catch (err: unknown) {
+      const code =
+        err && typeof err === "object" && "code" in err && typeof err.code === "string"
+          ? err.code
+          : "";
       const message =
-        err?.code === "auth/popup-closed-by-user"
+        code === "auth/popup-closed-by-user"
           ? "Sign up cancelled."
           : "Google sign up failed. Please try again.";
       toast.error(message);
@@ -219,6 +226,7 @@ export default function RegisterPage() {
                     <a
                       href="/terms"
                       target="_blank"
+                      rel="noopener noreferrer"
                       className="text-primary hover:text-primary-fixed transition-colors"
                     >
                       Terms of Service
@@ -227,6 +235,7 @@ export default function RegisterPage() {
                     <a
                       href="/privacy"
                       target="_blank"
+                      rel="noopener noreferrer"
                       className="text-primary hover:text-primary-fixed transition-colors"
                     >
                       Privacy Policy

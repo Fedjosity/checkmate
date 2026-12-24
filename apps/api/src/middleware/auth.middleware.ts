@@ -23,6 +23,26 @@ export const requireAuth = async (req: Request, res: Response, next: NextFunctio
 };
 
 /**
+ * Populates req.user when a valid Firebase Bearer token is provided,
+ * and allows the request to proceed unauthenticated otherwise.
+ */
+export const optionalAuth = async (req: Request, _res: Response, next: NextFunction) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.split('Bearer ')[1];
+      if (token && token !== 'undefined' && token !== 'null' && token.trim().length > 0) {
+        const decodedToken = await auth.verifyIdToken(token);
+        (req as Request & { user?: typeof decodedToken }).user = decodedToken;
+      }
+    }
+  } catch {
+    // Ignore invalid/expired token on optional-auth routes; caller sees req.user === undefined
+  }
+  next();
+};
+
+/**
  * Middleware that accepts both authenticated Firebase users AND guest sessions.
  * Used for endpoints accessible to guests (e.g., Play Online, Bot games).
  *

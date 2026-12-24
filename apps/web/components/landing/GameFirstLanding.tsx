@@ -1,7 +1,11 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { DecorativeBoard } from "@/components/chess/DecorativeBoard";
 import { GameRail } from "@/components/landing/GameRail";
+import { useAuth } from "@/hooks/useAuth";
 import {
   BlitzBoltIcon,
   BulletClockIcon,
@@ -24,13 +28,22 @@ function TimeControlGlyph({ type }: { type: (typeof TIME_CONTROLS)[number]["icon
 }
 
 export function GameFirstLanding() {
+  const { user, isAuthenticated, isLoading } = useAuth();
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const showAuthed = mounted && !isLoading && isAuthenticated && Boolean(user);
+
   return (
     <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex flex-col">
       <GameRail />
 
       {/* Mobile top bar */}
-      <header className="md:hidden sticky top-0 z-30 h-14 px-4 flex items-center justify-between bg-[#101216] border-b border-[#282E3A]">
-        <Link href="/" className="min-h-[44px] flex items-center">
+      <header className="md:hidden sticky top-0 z-30 h-14 px-4 flex items-center justify-between gap-2 bg-[#101216] border-b border-[#282E3A]">
+        <Link href="/" className="min-h-[44px] flex items-center shrink-0">
           <Image
             src="/logo2.png"
             alt="CheckMate"
@@ -40,53 +53,45 @@ export function GameFirstLanding() {
             className="w-[128px] h-auto object-contain"
           />
         </Link>
-        <div className="flex items-center gap-2">
+
+        {!mounted || isLoading ? (
+          <div className="w-24 h-8 rounded bg-[#1E222B]/60 animate-pulse" aria-hidden="true" />
+        ) : showAuthed && user ? (
           <Link
-            href="/login"
-            className="min-h-[44px] px-3 rounded flex items-center text-xs font-medium text-[#9BA3B4] hover:text-[#F4F1EA]"
+            href="/profile/me"
+            className="min-h-[44px] min-w-0 px-2.5 rounded flex items-center gap-2 text-xs font-semibold text-[#F4F1EA]"
           >
-            Log In
+            <span className="font-stats-mono tabular-nums text-[#C9A84C]">
+              {(user.wallet?.availableBalance ?? 0).toLocaleString()} 👑
+            </span>
+            <span className="truncate max-w-[96px]">{user.displayName || "Player"}</span>
           </Link>
-          <Link
-            href="/register"
-            className="min-h-[44px] px-3.5 rounded flex items-center text-xs font-headline-md font-bold bg-[#C9A84C] text-[#0B0D11] shadow-[0_3px_0_#8E732F]"
-          >
-            Sign Up
-          </Link>
-        </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <Link
+              href="/login"
+              className="min-h-[44px] px-3 rounded flex items-center text-xs font-medium text-[#9BA3B4] hover:text-[#F4F1EA]"
+            >
+              Log In
+            </Link>
+            <Link
+              href="/register"
+              className="min-h-[44px] px-3.5 rounded flex items-center text-xs font-headline-md font-bold bg-[#C9A84C] text-[#0B0D11] shadow-[0_3px_0_#8E732F]"
+            >
+              Sign Up
+            </Link>
+          </div>
+        )}
       </header>
 
-      {/* Chess.com-inspired calm 2-column hero (zero nested borders, zero neon glow) */}
+      {/* Chess.com-inspired calm 2-column hero */}
       <main className="flex-1 md:pl-[180px] pb-24 md:pb-10 flex flex-col justify-center">
         <div className="max-w-[1160px] mx-auto w-full px-4 sm:px-8 lg:px-12 py-8 lg:py-12 space-y-12">
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
             {/* Left: Bare, crisp Grandmaster Noir Board */}
             <div className="lg:col-span-7 flex flex-col items-center">
-              <div className="w-full max-w-[540px] space-y-2.5">
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="px-1.5 py-0.5 rounded-[3px] bg-[#C9A84C]/15 text-[#C9A84C] font-stats-mono font-bold text-[10px]">
-                      GM
-                    </span>
-                    <span className="font-medium text-[#F4F1EA]">GM_Kuro</span>
-                    <span className="font-stats-mono text-[#9BA3B4]">2140</span>
-                  </div>
-                  <span className="font-stats-mono tabular-nums text-[#9BA3B4] bg-[#1E222B] px-2.5 py-1 rounded-[4px]">
-                    02:48
-                  </span>
-                </div>
-
+              <div className="w-full max-w-[540px]">
                 <DecorativeBoard />
-
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-[#F4F1EA]">You</span>
-                    <span className="font-stats-mono text-[#9BA3B4]">1200</span>
-                  </div>
-                  <span className="font-stats-mono tabular-nums font-bold text-[#0B0D11] bg-[#C9A84C] px-2.5 py-1 rounded-[4px]">
-                    03:00
-                  </span>
-                </div>
               </div>
             </div>
 
@@ -129,7 +134,7 @@ export function GameFirstLanding() {
                   </div>
                 </Link>
 
-                {/* Quiet Matte Secondary Actions (No competing gold borders) */}
+                {/* Quiet Matte Secondary Actions */}
                 <Link
                   href="/tournaments"
                   className="flex items-center gap-4 px-5 py-3.5 rounded-[8px] bg-[#1E222B] hover:bg-[#252A36] text-[#F4F1EA] transition-colors min-h-[64px]"
@@ -179,19 +184,38 @@ export function GameFirstLanding() {
                 </Link>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:gap-x-5 pt-1 text-xs font-stats-mono text-[#9BA3B4]">
-                <Link href="/register" className="min-h-[44px] inline-flex items-center text-[#C9A84C] hover:underline font-bold">
-                  Create Account
-                </Link>
-                <span aria-hidden="true">•</span>
-                <Link href="/login" className="min-h-[44px] inline-flex items-center hover:text-[#F4F1EA]">
-                  Log In
-                </Link>
-                <span aria-hidden="true">•</span>
-                <Link href="/tournaments" className="min-h-[44px] inline-flex items-center hover:text-[#F4F1EA]">
-                  Host a Bracket
-                </Link>
-              </div>
+              {/* Auth-aware quick links */}
+              {!mounted || isLoading ? (
+                <div className="h-11 w-56 rounded bg-[#1E222B]/50 animate-pulse" aria-hidden="true" />
+              ) : showAuthed ? (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:gap-x-5 pt-1 text-xs font-stats-mono text-[#9BA3B4]">
+                  <Link href="/dashboard" className="min-h-[44px] inline-flex items-center text-[#C9A84C] hover:underline font-bold">
+                    Dashboard
+                  </Link>
+                  <span aria-hidden="true">•</span>
+                  <Link href="/wallet" className="min-h-[44px] inline-flex items-center hover:text-[#F4F1EA]">
+                    Wallet
+                  </Link>
+                  <span aria-hidden="true">•</span>
+                  <Link href="/tournaments" className="min-h-[44px] inline-flex items-center hover:text-[#F4F1EA]">
+                    Host a Bracket
+                  </Link>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:gap-x-5 pt-1 text-xs font-stats-mono text-[#9BA3B4]">
+                  <Link href="/register" className="min-h-[44px] inline-flex items-center text-[#C9A84C] hover:underline font-bold">
+                    Create Account
+                  </Link>
+                  <span aria-hidden="true">•</span>
+                  <Link href="/login" className="min-h-[44px] inline-flex items-center hover:text-[#F4F1EA]">
+                    Log In
+                  </Link>
+                  <span aria-hidden="true">•</span>
+                  <Link href="/tournaments" className="min-h-[44px] inline-flex items-center hover:text-[#F4F1EA]">
+                    Host a Bracket
+                  </Link>
+                </div>
+              )}
             </div>
           </section>
 

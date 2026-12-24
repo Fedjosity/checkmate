@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { User } from '@checkmate/shared-types';
+import { clearOnboardingStorage } from '@/lib/auth/authGuards';
 
 interface AuthState {
   user: User | null;
@@ -22,7 +23,7 @@ export const useAuthStore = create<AuthState>()(
       setUser: (user) =>
         set({
           user,
-          isAuthenticated: !!user,
+          isAuthenticated: Boolean(user),
           isLoading: false,
         }),
       setLoading: (isLoading) => set({ isLoading }),
@@ -43,15 +44,24 @@ export const useAuthStore = create<AuthState>()(
             : null,
         })),
       clear: () =>
-        set({
-          user: null,
-          isAuthenticated: false,
-          isLoading: false,
+        set((state) => {
+          clearOnboardingStorage(state.user?.uid);
+          return {
+            user: null,
+            isAuthenticated: false,
+            isLoading: false,
+          };
         }),
     }),
     {
       name: 'checkmate-auth',
       partialize: (state) => ({ user: state.user }),
+      onRehydrateStorage: () => (state) => {
+        if (state) {
+          // Keep isAuthenticated strictly synchronized with rehydrated user until Firebase confirms
+          state.isAuthenticated = Boolean(state.user);
+        }
+      },
     }
   )
 );

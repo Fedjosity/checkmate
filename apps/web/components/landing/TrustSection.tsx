@@ -11,9 +11,9 @@ export const TrustSection = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-16 items-center">
           <div className="trust-header">
             <h2 className="font-headline-xl text-[48px] md:text-[64px] text-white leading-tight mb-8">
-              This Isn't Luck.
+              This Isn&apos;t Luck.
               <br />
-              <span className="text-primary">It's Chess.</span>
+              <span className="text-primary">It&apos;s Chess.</span>
             </h2>
             <p className="font-body-lg text-on-surface-variant mb-8">
               We built CheckMate for purists. No algorithms determining your

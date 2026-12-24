@@ -1,5 +1,6 @@
 "use client";
 
+import { Suspense } from "react";
 import { useMatchmaking } from "@/hooks/useMatchmaking";
 import { SearchingModal } from "@/components/matchmaking/SearchingModal";
 import { DecorativeBoard } from "@/components/chess/DecorativeBoard";
@@ -12,7 +13,7 @@ export default function PlayPage() {
   const { state, matchData, leaveQueue, resetState } = useMatchmaking();
 
   return (
-    <div className="min-h-screen bg-surface text-text-primary flex flex-col">
+    <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex flex-col">
       <GameRail />
 
       <SearchingModal
@@ -25,7 +26,7 @@ export default function PlayPage() {
       <main className="flex-1 md:pl-[180px] pb-24 md:pb-10 flex flex-col">
         <div className="max-w-[1260px] mx-auto w-full px-4 sm:px-6 lg:px-10 pt-6 sm:pt-10 flex-1 flex flex-col justify-center gap-8">
           <div className="flex items-center justify-between gap-4">
-            <div>
+            <div className="min-w-0">
               <h1 className="font-headline-lg text-3xl sm:text-4xl font-bold tracking-tight">
                 Play <span className="text-primary">Arena</span>
               </h1>
@@ -50,7 +51,13 @@ export default function PlayPage() {
 
             {/* Right: Mode & Stake Selector */}
             <div className="lg:col-span-5 w-full max-w-[480px] mx-auto lg:mx-0">
-              <ModeSelector />
+              <Suspense
+                fallback={
+                  <div className="h-96 rounded-xl bg-[#1E222B] animate-pulse" />
+                }
+              >
+                <ModeSelector />
+              </Suspense>
             </div>
           </div>
         </div>

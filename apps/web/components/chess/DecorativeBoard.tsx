@@ -8,19 +8,25 @@ const CheckMateBoard = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="w-full aspect-square rounded-md bg-[#141923] border border-[#C9A84C]/25 animate-pulse" />
+      <div className="w-full aspect-square rounded-[4px] bg-[#1E222B] animate-pulse" />
     ),
   }
 );
 
-const HERO_PREVIEW_FEN = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
+const HERO_PREVIEW_FEN =
+  "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
 
-export function DecorativeBoard() {
+interface DecorativeBoardProps {
+  boardOrientation?: "white" | "black";
+}
+
+export function DecorativeBoard({ boardOrientation = "white" }: DecorativeBoardProps) {
   return (
     <div className="w-full max-w-[580px] aspect-square">
       <CheckMateBoard
         id="checkmate-hero-board"
         position={HERO_PREVIEW_FEN}
+        boardOrientation={boardOrientation}
         arePiecesDraggable={false}
         showBoardNotation={true}
         customSquareStyles={{

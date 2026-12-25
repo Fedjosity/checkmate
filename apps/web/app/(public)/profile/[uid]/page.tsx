@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getPublicProfile, getUserGameHistory, getHeadToHead } from "@/lib/api/users";
+import { GameRail } from "@/components/landing/GameRail";
 import { useAuth } from "@/hooks/useAuth";
 import { PublicUser, GameArchiveEntry, HeadToHeadStats, rpToRank, getRankProgress } from "@checkmate/shared-types";
 import { EditProfileModal } from "@/components/profile/EditProfileModal";
@@ -23,11 +24,10 @@ import PublicIcon from "@mui/icons-material/Public";
 import LoginIcon from "@mui/icons-material/Login";
 
 export default function UserProfilePage() {
-  const router = useRouter();
   const queryClient = useQueryClient();
   const params = useParams();
   const rawUid = params?.uid as string | undefined;
-  const { user: authUser, isLoading: isAuthLoading, isAuthenticated } = useAuth();
+  const { user: authUser, isLoading: isAuthLoading } = useAuth();
 
   const isOwnProfile = !rawUid || rawUid === "me" || (!!authUser?.uid && rawUid === authUser.uid);
   const targetUid = isOwnProfile ? authUser?.uid : rawUid;
@@ -78,15 +78,20 @@ export default function UserProfilePage() {
   // Auth is still hydrating or profile initial load
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-background text-white py-12 px-4 max-w-6xl mx-auto space-y-8 animate-pulse">
-        <div className="h-64 rounded-3xl bg-surface/60 border border-border/40" />
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 h-36">
-          <div className="rounded-2xl bg-surface/60 border border-border/40" />
-          <div className="rounded-2xl bg-surface/60 border border-border/40" />
-          <div className="rounded-2xl bg-surface/60 border border-border/40" />
-          <div className="rounded-2xl bg-surface/60 border border-border/40" />
-        </div>
-        <div className="h-96 rounded-3xl bg-surface/60 border border-border/40" />
+      <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex flex-col">
+        <GameRail />
+        <main className="flex-1 md:pl-[180px] pb-24 md:pb-12 min-w-0">
+          <div className="py-12 px-4 max-w-6xl mx-auto space-y-8 animate-pulse">
+            <div className="h-64 rounded-2xl bg-[#1E222B]" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 h-36">
+              <div className="rounded-xl bg-[#1E222B]" />
+              <div className="rounded-xl bg-[#1E222B]" />
+              <div className="rounded-xl bg-[#1E222B]" />
+              <div className="rounded-xl bg-[#1E222B]" />
+            </div>
+            <div className="h-96 rounded-2xl bg-[#1E222B]" />
+          </div>
+        </main>
       </div>
     );
   }
@@ -94,40 +99,65 @@ export default function UserProfilePage() {
   // Not logged in and tried to view /profile/me
   if (isOwnProfile && !authUser && !isAuthLoading) {
     return (
-      <div className="min-h-[70vh] bg-background text-white flex flex-col items-center justify-center p-6 text-center">
-        <div className="w-16 h-16 rounded-2xl bg-gold/10 text-gold flex items-center justify-center border border-gold/30 mb-4 shadow-[0_0_25px_rgba(201,168,76,0.15)]">
-          <LoginIcon fontSize="large" />
-        </div>
-        <h2 className="text-2xl font-bold font-headline mb-2">Authentication Required</h2>
-        <p className="text-sm text-on-surface-variant max-w-md mb-6">
-          Please log in to your CheckMate account to view your competitive rating, match history, and profile stats.
-        </p>
-        <div className="flex items-center gap-3">
-          <Link
-            href="/login"
-            className="min-h-[44px] inline-flex items-center justify-center px-6 py-2.5 bg-gold text-background hover:bg-gold-light font-bold text-sm rounded-xl shadow-[0_0_20px_rgba(201,168,76,0.3)] transition-all"
+      <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex flex-col">
+        <GameRail />
+        <main className="flex-1 md:pl-[180px] pb-24 md:pb-12 flex flex-col items-center justify-center p-6 text-center">
+          <div className="w-16 h-16 rounded-2xl bg-[#1E222B] text-[#C9A84C] flex items-center justify-center border border-[#282E3A] mb-4">
+            <LoginIcon fontSize="large" />
+          </div>
+          <h2 className="text-2xl font-bold font-headline mb-2">Authentication Required</h2>
+          <p className="text-sm text-[#9BA3B4] max-w-md mb-6">
+            Please log in to your CheckMate account to view your competitive rating, match history, and profile stats.
+          </p>
+          <div className="flex items-center gap-3">
+            <Link
+              href="/login"
+              className="btn-gold-3d-sm min-h-[44px] inline-flex items-center justify-center px-6 py-2.5 font-bold text-sm rounded-xl"
+            >
+              Sign In
+            </Link>
+            <Link
+              href="/leaderboard"
+              className="min-h-[44px] inline-flex items-center justify-center px-6 py-2.5 bg-[#1E222B] hover:bg-[#252A36] border border-[#282E3A] text-white text-sm font-semibold rounded-xl transition-all"
+            >
+              Explore Leaderboard
+            </Link>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (profileQuery.isError && !profile) {
+    return (
+      <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex flex-col">
+        <GameRail />
+        <main className="flex-1 md:pl-[180px] pb-24 md:pb-12 flex flex-col items-center justify-center p-6 text-center">
+          <h2 className="text-2xl font-bold font-headline mb-2">Couldn&apos;t Load Profile</h2>
+          <p className="text-sm text-[#9BA3B4] mb-6">Please check your connection and try again.</p>
+          <button
+            type="button"
+            onClick={() => void profileQuery.refetch()}
+            className="btn-gold-3d-sm min-h-[44px] inline-flex items-center justify-center px-6 py-2.5 font-bold rounded-xl cursor-pointer"
           >
-            Sign In
-          </Link>
-          <Link
-            href="/leaderboard"
-            className="min-h-[44px] inline-flex items-center justify-center px-6 py-2.5 bg-surface hover:bg-surface-light border border-border text-white text-sm font-semibold rounded-xl transition-all"
-          >
-            Explore Leaderboard
-          </Link>
-        </div>
+            Retry
+          </button>
+        </main>
       </div>
     );
   }
 
   if (!profile) {
     return (
-      <div className="min-h-[70vh] bg-background text-white flex flex-col items-center justify-center p-6 text-center">
-        <h2 className="text-2xl font-bold font-headline mb-2">Player Not Found</h2>
-        <p className="text-sm text-on-surface-variant mb-6">The requested player profile does not exist or has been removed.</p>
-        <Link href="/leaderboard" className="min-h-[44px] inline-flex items-center justify-center px-6 py-2.5 bg-gold text-background font-bold rounded-xl">
-          Back to Leaderboard
-        </Link>
+      <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex flex-col">
+        <GameRail />
+        <main className="flex-1 md:pl-[180px] pb-24 md:pb-12 flex flex-col items-center justify-center p-6 text-center">
+          <h2 className="text-2xl font-bold font-headline mb-2">Player Not Found</h2>
+          <p className="text-sm text-[#9BA3B4] mb-6">The requested player profile does not exist or has been removed.</p>
+          <Link href="/leaderboard" className="btn-gold-3d-sm min-h-[44px] inline-flex items-center justify-center px-6 py-2.5 font-bold rounded-xl">
+            Back to Leaderboard
+          </Link>
+        </main>
       </div>
     );
   }
@@ -179,23 +209,22 @@ export default function UserProfilePage() {
   ];
 
   return (
-    <div className="min-h-screen bg-background text-white pb-24 pt-8 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto space-y-8">
+    <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex flex-col">
+      <GameRail />
+      <main className="flex-1 md:pl-[180px] pb-24 md:pb-12 min-w-0">
+        <div className="pt-8 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto space-y-8">
       {/* ─── Profile Hero ────────────────────────────────────── */}
-      <div className="relative rounded-3xl border border-border/70 bg-gradient-to-b from-surface-light/40 via-surface/80 to-surface p-6 sm:p-8 shadow-2xl backdrop-blur-md overflow-hidden">
+      <div className="relative rounded-2xl border border-[#282E3A] bg-[#1E222B] p-6 sm:p-8 overflow-hidden">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
           <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 text-center sm:text-left">
             {/* Avatar */}
             <div className="relative">
-              <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-3xl overflow-hidden border-2 border-gold shadow-[0_0_25px_rgba(201,168,76,0.25)] bg-black/80 ring-4 ring-gold/20">
+              <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl overflow-hidden border-2 border-[#C9A84C]/60 bg-[#101216]">
                 <img
                   src={profile?.avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${targetUid || 'player'}`}
                   alt={profile?.displayName || 'Player'}
                   className="w-full h-full object-cover"
                 />
-              </div>
-              <div className="absolute -bottom-2 -right-2 px-2.5 py-0.5 rounded-full bg-emerald-950 border border-emerald-500/50 text-[10px] text-emerald-400 font-mono font-bold flex items-center gap-1 shadow-lg">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                ONLINE
               </div>
             </div>
 
@@ -236,19 +265,20 @@ export default function UserProfilePage() {
           <div className="flex items-center justify-center gap-3">
             {isOwnProfile ? (
               <button
+                type="button"
                 onClick={() => setIsEditModalOpen(true)}
-                className="px-5 py-2.5 rounded-xl bg-gold/15 hover:bg-gold text-gold hover:text-background font-bold text-sm border border-gold/40 transition-all flex items-center gap-2 shadow-lg"
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#252A36] hover:bg-[#2E3544] text-[#F4F1EA] font-bold text-sm border border-[#282E3A] transition-all flex items-center gap-2 cursor-pointer"
               >
                 <EditIcon fontSize="small" />
                 Edit Profile
               </button>
             ) : (
               <Link
-                href={`/play?opponent=${targetUid}`}
-                className="px-6 py-2.5 rounded-xl bg-gold text-background hover:bg-gold-light font-bold text-sm shadow-[0_0_20px_rgba(201,168,76,0.3)] transition-all flex items-center gap-2"
+                href="/play"
+                className="btn-gold-3d-sm min-h-[44px] px-6 py-2.5 rounded-xl font-bold text-sm flex items-center gap-2"
               >
                 <PlayArrowIcon fontSize="small" />
-                Challenge Player
+                Play a Match
               </Link>
             )}
           </div>
@@ -459,6 +489,8 @@ export default function UserProfilePage() {
         onClose={() => setIsEditModalOpen(false)}
         onProfileUpdated={handleProfileUpdated}
       />
+        </div>
+      </main>
     </div>
   );
 }

@@ -57,5 +57,5 @@ export function needsOnboarding(user: User | null): boolean {
 
 export function getPostAuthRedirectPath(user: User | null): string {
   if (!user) return '/login';
-  return needsOnboarding(user) ? '/onboarding' : '/dashboard';
+  return needsOnboarding(user) ? '/onboarding' : '/';
 }

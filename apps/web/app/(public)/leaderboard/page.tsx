@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
 import { getLeaderboard, LeaderboardResponseData } from "@/lib/api/leaderboard";
-import { useAuthStore } from "@/store/auth.store";
-import { LeaderboardEntry, rpToRank } from "@checkmate/shared-types";
+import { GameRail } from "@/components/landing/GameRail";
+import { useAuth } from "@/hooks/useAuth";
+import { rpToRank, type User } from "@checkmate/shared-types";
 import { cn } from "@/lib/utils/cn";
 import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
 import FlashOnIcon from "@mui/icons-material/FlashOn";
@@ -12,10 +14,39 @@ import TimerIcon from "@mui/icons-material/Timer";
 import TrackChangesIcon from "@mui/icons-material/TrackChanges";
 import SportsEsportsIcon from "@mui/icons-material/SportsEsports";
 import PublicIcon from "@mui/icons-material/Public";
-import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import PersonIcon from "@mui/icons-material/Person";
 
 type TimeControl = "blitz" | "rapid" | "bullet" | "classic";
+
+function getTimeControlElo(elo: Partial<User["elo"]> | undefined, tc: TimeControl): number {
+  return elo?.[tc] ?? 1200;
+}
+
+function getTimeControlRP(elo: Partial<User["elo"]> | undefined, tc: TimeControl): number {
+  switch (tc) {
+    case "blitz":
+      return elo?.blitzRP ?? 0;
+    case "rapid":
+      return elo?.rapidRP ?? 0;
+    case "bullet":
+      return elo?.bulletRP ?? 0;
+    case "classic":
+      return elo?.classicRP ?? 0;
+  }
+}
+
+function getTimeControlStreak(elo: Partial<User["elo"]> | undefined, tc: TimeControl): number {
+  switch (tc) {
+    case "blitz":
+      return elo?.blitzStreak ?? 0;
+    case "rapid":
+      return elo?.rapidStreak ?? 0;
+    case "bullet":
+      return elo?.bulletStreak ?? 0;
+    case "classic":
+      return elo?.classicStreak ?? 0;
+  }
+}
 
 const TIME_CONTROLS = [
   { id: "blitz" as TimeControl, label: "Blitz", icon: FlashOnIcon, sub: "3m • 5m" },
@@ -25,52 +56,42 @@ const TIME_CONTROLS = [
 ];
 
 export default function LeaderboardPage() {
-  const { user } = useAuthStore();
+  const { user } = useAuth();
   const [selectedTc, setSelectedTc] = useState<TimeControl>("blitz");
   const [countryFilter, setCountryFilter] = useState<string>("");
-  const [data, setData] = useState<LeaderboardResponseData | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
 
-  useEffect(() => {
-    let isMounted = true;
-    async function fetchBoard() {
-      setIsLoading(true);
-      try {
-        const res = await getLeaderboard({
-          timeControl: selectedTc,
-          country: countryFilter || undefined,
-          limit: 50,
-        });
-        if (isMounted && res.data?.data) {
-          setData(res.data.data);
-        }
-      } catch (err) {
-        console.error("Failed to fetch leaderboard", err);
-      } finally {
-        if (isMounted) setIsLoading(false);
-      }
-    }
+  const leaderboardQuery = useQuery({
+    queryKey: ["leaderboard", selectedTc, countryFilter],
+    staleTime: 30_000,
+    queryFn: async () => {
+      const res = await getLeaderboard({
+        timeControl: selectedTc,
+        country: countryFilter || undefined,
+        limit: 50,
+      });
+      const unwrapped = res as unknown as { data?: LeaderboardResponseData & { data?: LeaderboardResponseData } };
+      return unwrapped?.data?.data ?? unwrapped?.data ?? null;
+    },
+  });
 
-    fetchBoard();
-    return () => {
-      isMounted = false;
-    };
-  }, [selectedTc, countryFilter]);
+  const data = leaderboardQuery.data ?? null;
+  const isLoading = leaderboardQuery.isLoading;
 
   const players = data?.players || [];
   const top1 = players[0];
   const top2 = players[1];
   const top3 = players[2];
-  const tablePlayers = players.slice(3);
 
-  // User's own active stats for the sticky bar
-  const userElo = (user?.elo as any)?.[selectedTc] || 1200;
-  const userRP = (user?.elo as any)?.[`${selectedTc}RP`] || 0;
-  const userStreak = (user?.elo as any)?.[`${selectedTc}Streak`] || 0;
+  const userElo = getTimeControlElo(user?.elo, selectedTc);
+  const userRP = getTimeControlRP(user?.elo, selectedTc);
+  const userStreak = getTimeControlStreak(user?.elo, selectedTc);
   const userRankTier = rpToRank(userRP, false);
 
   return (
-    <div className="min-h-screen bg-background text-white pb-28 pt-8 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
+    <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex flex-col">
+      <GameRail />
+      <main className="flex-1 md:pl-[180px] pb-40 md:pb-24 min-w-0">
+        <div className="pt-8 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-border/40">
         <div>
@@ -94,7 +115,7 @@ export default function LeaderboardPage() {
             <select
               value={countryFilter}
               onChange={(e) => setCountryFilter(e.target.value)}
-              className="bg-surface border border-border/60 hover:border-gold/40 text-xs sm:text-sm text-white rounded-xl pl-9 pr-8 py-2.5 appearance-none cursor-pointer focus:outline-none focus:border-gold transition-colors"
+              className="min-h-[44px] bg-[#1E222B] border border-[#282E3A] hover:border-[#C9A84C]/50 text-xs sm:text-sm text-white rounded-xl pl-9 pr-8 py-2.5 appearance-none cursor-pointer focus:outline-none focus:border-[#C9A84C] transition-colors"
             >
               <option value="">🌍 Global (All Countries)</option>
               <option value="US">🇺🇸 United States</option>
@@ -148,15 +169,27 @@ export default function LeaderboardPage() {
 
       {isLoading ? (
         <div className="space-y-4 animate-pulse">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 h-64 bg-surface/40 rounded-3xl border border-border/40" />
-          <div className="h-96 bg-surface/40 rounded-3xl border border-border/40" />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 h-64 bg-[#1E222B] rounded-2xl" />
+          <div className="h-96 bg-[#1E222B] rounded-2xl" />
+        </div>
+      ) : leaderboardQuery.isError ? (
+        <div className="p-12 text-center rounded-2xl bg-[#1E222B] border border-[#282E3A] space-y-3">
+          <h3 className="text-lg font-headline font-bold text-white">Couldn&apos;t load leaderboard</h3>
+          <p className="text-sm text-[#9BA3B4]">Please check your connection and try again.</p>
+          <button
+            type="button"
+            onClick={() => void leaderboardQuery.refetch()}
+            className="btn-gold-3d-sm min-h-[44px] px-6 py-2.5 font-bold rounded-xl cursor-pointer"
+          >
+            Retry
+          </button>
         </div>
       ) : players.length === 0 ? (
-        <div className="p-16 text-center rounded-3xl bg-surface/40 border border-border/40 space-y-3">
+        <div className="p-16 text-center rounded-2xl bg-[#1E222B] border border-[#282E3A] space-y-3">
           <EmojiEventsIcon style={{ fontSize: "48px" }} className="text-muted/40" />
           <h3 className="text-lg font-headline font-bold text-white">No ranked players found</h3>
-          <p className="text-sm text-on-surface-variant">Be the first to play rated matches in this category!</p>
-          <Link href="/play" className="inline-block mt-4 px-6 py-2.5 bg-gold text-background font-bold rounded-xl hover:bg-gold-light transition-all">
+          <p className="text-sm text-[#9BA3B4]">Be the first to play rated matches in this category!</p>
+          <Link href="/play" className="btn-gold-3d-sm min-h-[44px] inline-flex items-center justify-center mt-4 px-6 py-2.5 font-bold rounded-xl">
             Play a Match
           </Link>
         </div>
@@ -187,7 +220,7 @@ export default function LeaderboardPage() {
                 <div className="w-full pt-3 border-t border-border/40 flex items-center justify-between text-xs font-mono">
                   <span className="text-on-surface-variant">Rating</span>
                   <span className="text-white font-bold font-stats-mono text-base">
-                    {(top2.elo as any)?.[selectedTc] || 1200}
+                    {getTimeControlElo(top2.elo, selectedTc)}
                   </span>
                 </div>
               </Link>
@@ -216,7 +249,7 @@ export default function LeaderboardPage() {
                 <div className="w-full pt-3 border-t border-gold/30 flex items-center justify-between text-sm font-mono">
                   <span className="text-on-surface-variant">Peak Rating</span>
                   <span className="text-gold font-black font-stats-mono text-xl">
-                    {(top1.elo as any)?.[selectedTc] || 1200}
+                    {getTimeControlElo(top1.elo, selectedTc)}
                   </span>
                 </div>
               </Link>
@@ -245,7 +278,7 @@ export default function LeaderboardPage() {
                 <div className="w-full pt-3 border-t border-border/40 flex items-center justify-between text-xs font-mono">
                   <span className="text-on-surface-variant">Rating</span>
                   <span className="text-white font-bold font-stats-mono text-base">
-                    {(top3.elo as any)?.[selectedTc] || 1200}
+                    {getTimeControlElo(top3.elo, selectedTc)}
                   </span>
                 </div>
               </Link>
@@ -268,8 +301,8 @@ export default function LeaderboardPage() {
                 <tbody className="divide-y divide-border/30 text-sm">
                   {players.map((p, idx) => {
                     const rank = idx + 1;
-                    const elo = (p.elo as any)?.[selectedTc] || 1200;
-                    const rp = (p.elo as any)?.[`${selectedTc}RP`] || 0;
+                    const elo = getTimeControlElo(p.elo, selectedTc);
+                    const rp = getTimeControlRP(p.elo, selectedTc);
                     const tier = rpToRank(rp, false);
                     const isCurrentUser = user?.uid === p.uid;
 
@@ -355,9 +388,9 @@ export default function LeaderboardPage() {
         </>
       )}
 
-      {/* Sticky Bottom Bar ("My Position") */}
+      {/* Sticky Bottom Bar ("My Position") — sits cleanly above mobile 58px tab bar and right of 180px desktop rail */}
       {user && (
-        <div className="fixed bottom-0 left-0 right-0 z-40 bg-surface/95 backdrop-blur-md border-t border-gold/30 shadow-[0_-10px_25px_rgba(0,0,0,0.5)] py-3 px-4 sm:px-8">
+        <div className="fixed bottom-[58px] md:bottom-0 left-0 md:left-[180px] right-0 z-30 bg-[#101216]/95 backdrop-blur-md border-t border-[#282E3A] py-3 px-4 sm:px-8">
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 sm:gap-4">
               <div className="relative w-11 h-11 rounded-xl overflow-hidden border border-gold shadow-md bg-black/60 shrink-0">
@@ -393,7 +426,7 @@ export default function LeaderboardPage() {
             <div className="flex items-center gap-3">
               <Link
                 href="/profile/me"
-                className="px-4 py-2 bg-gold/15 hover:bg-gold text-gold hover:text-background font-bold text-xs sm:text-sm rounded-xl border border-gold/40 transition-all flex items-center gap-1.5"
+                className="min-h-[44px] px-4 py-2 bg-gold/15 hover:bg-gold text-gold hover:text-background font-bold text-xs sm:text-sm rounded-xl border border-gold/40 transition-all flex items-center gap-1.5"
               >
                 <PersonIcon fontSize="small" />
                 View Profile
@@ -402,6 +435,8 @@ export default function LeaderboardPage() {
           </div>
         </div>
       )}
+        </div>
+      </main>
     </div>
   );
 }

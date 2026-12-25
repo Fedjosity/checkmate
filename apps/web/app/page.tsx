@@ -1,7 +1,10 @@
-import { GameFirstLanding } from "@/components/landing/GameFirstLanding";
+import { Suspense } from "react";
+import { PlayHub } from "@/components/play/PlayHub";
 
-export const dynamic = "force-static";
-
-export default function LandingPage() {
-  return <GameFirstLanding />;
+export default function HomePage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#161920]" />}>
+      <PlayHub />
+    </Suspense>
+  );
 }

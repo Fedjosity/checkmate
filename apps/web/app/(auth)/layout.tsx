@@ -5,16 +5,13 @@ import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import { needsOnboarding } from "@/lib/auth/authGuards";
 import { Spinner } from "@/components/ui/Spinner";
-import { AppSidebar } from "@/components/layout/AppSidebar";
-import { useUIStore } from "@/store/ui.store";
-import { cn } from "@/lib/utils/cn";
+import { GameRail } from "@/components/landing/GameRail";
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading, user } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const [isMounted, setIsMounted] = useState(false);
-  const isSidebarCollapsed = useUIStore((s) => s.isSidebarCollapsed);
 
   useEffect(() => {
     setIsMounted(true);
@@ -39,7 +36,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 
   if (!isMounted || isLoading) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
+      <div className="min-h-screen bg-[#161920] flex items-center justify-center">
         <Spinner size="lg" />
       </div>
     );
@@ -47,23 +44,24 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 
   if (!isAuthenticated) return null;
 
-  const isOnboarding = pathname === "/onboarding";
-
-  if (isOnboarding) {
+  if (pathname === "/onboarding") {
     return <>{children}</>;
   }
 
-  return (
-    <div className="min-h-screen bg-background">
-      <AppSidebar />
-      <div 
-        className={cn(
-          "min-h-screen transition-all duration-300 ease-in-out",
-          isSidebarCollapsed ? "lg:ml-[80px]" : "lg:ml-[240px]"
-        )}
-      >
-        {children}
+  if (user && needsOnboarding(user)) {
+    return (
+      <div className="min-h-screen bg-[#161920] flex items-center justify-center">
+        <Spinner size="lg" />
       </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex flex-col">
+      <GameRail />
+      <main className="flex-1 md:pl-[180px] pb-24 md:pb-12 min-w-0 px-4 sm:px-6 lg:px-8 pt-6">
+        {children}
+      </main>
     </div>
   );
 }

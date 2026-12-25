@@ -4,14 +4,50 @@
 
 @layer base {
   body {
-    @apply bg-background text-white;
+    background-color: #161920;
+    color: #F4F1EA;
+    overflow-x: hidden;
   }
 }
 
+@layer utilities {
+  .font-tabular {
+    font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
 
-/* Stitch Custom Styles */
+  .btn-gold-3d {
+    background-color: #C9A84C;
+    color: #101216;
+    box-shadow: 0 5px 0 #8E732F;
+    transition: background-color 120ms ease, transform 90ms ease, box-shadow 90ms ease;
+  }
 
-        body { background-color: #0A0B0F; color: #F0F0EE; overflow-x: hidden; }
+  .btn-gold-3d:hover {
+    background-color: #D4B45B;
+  }
+
+  .btn-gold-3d:active {
+    transform: translateY(3px);
+    box-shadow: 0 2px 0 #8E732F;
+  }
+
+  .btn-gold-3d-sm {
+    background-color: #C9A84C;
+    color: #101216;
+    box-shadow: 0 4px 0 #8E732F;
+    transition: background-color 120ms ease, transform 90ms ease, box-shadow 90ms ease;
+  }
+
+  .btn-gold-3d-sm:hover {
+    background-color: #D4B45B;
+  }
+
+  .btn-gold-3d-sm:active {
+    transform: translateY(2px);
+    box-shadow: 0 2px 0 #8E732F;
+  }
+}
         .bg-grid-pattern {
             background-image: linear-gradient(to right, rgba(26, 31, 46, 0.5) 1px, transparent 1px),
                               linear-gradient(to bottom, rgba(26, 31, 46, 0.5) 1px, transparent 1px);

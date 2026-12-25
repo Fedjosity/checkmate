@@ -126,10 +126,10 @@ export default function TournamentsPage() {
   const rest = tournaments.slice(1);
 
   return (
-    <div className="min-h-screen bg-surface text-text-primary flex flex-col">
+    <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex flex-col">
       <GameRail />
 
-      <main className="flex-1 md:pl-[180px] pb-24 md:pb-12">
+      <main className="flex-1 md:pl-[180px] pb-24 md:pb-12 min-w-0">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-10 pt-8 space-y-6">
           {/* Header */}
           <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -152,7 +152,7 @@ export default function TournamentsPage() {
                 }
                 setIsCreateOpen(true);
               }}
-              className="min-h-[44px] px-4 rounded border border-gold/60 text-primary hover:bg-gold/10 font-headline-md text-xs font-bold uppercase tracking-wider transition-colors self-start sm:self-auto"
+              className="btn-gold-3d-sm min-h-[44px] px-4 rounded-lg text-xs font-bold uppercase tracking-wider self-start sm:self-auto"
             >
               + Host a Tournament
             </button>

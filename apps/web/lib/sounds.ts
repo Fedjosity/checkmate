@@ -2,14 +2,27 @@
 
 // Web Audio API context wrapper
 let audioCtx: AudioContext | null = null;
+let isSoundMuted = false;
+
+export function setSoundMuted(muted: boolean): void {
+  isSoundMuted = muted;
+}
+
+export function getSoundMuted(): boolean {
+  return isSoundMuted;
+}
 
 function getContext() {
   if (typeof window === "undefined") return null;
   if (!audioCtx) {
-    audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    audioCtx = new AudioCtx();
   }
   if (audioCtx.state === "suspended") {
-    audioCtx.resume();
+    void audioCtx.resume();
   }
   return audioCtx;
 }
@@ -18,6 +31,7 @@ function getContext() {
  * Helper to play a quick synthesized beep.
  */
 function playTone(freq: number, type: OscillatorType, durationMs: number, vol = 0.1) {
+  if (isSoundMuted) return;
   const ctx = getContext();
   if (!ctx) return;
 

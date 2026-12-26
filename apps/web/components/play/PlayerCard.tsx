@@ -11,10 +11,15 @@ interface PlayerCardProps {
   uid: string;
   name: string;
   elo?: number;
+  rankLabel?: string;
+  avatarUrl?: string | null;
   timeRemainingMs?: number;
+  isUnlimited?: boolean;
   isActive: boolean;
   color: "white" | "black";
   isBot?: boolean;
+  isMe?: boolean;
+  soundEnabled?: boolean;
 }
 
 function formatClockTime(ms: number): string {
@@ -25,48 +30,60 @@ function formatClockTime(ms: number): string {
   return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
 }
 
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length <= 1) return (parts[0] || "PL").slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
 const PlayerClock = memo(function PlayerClock({
   color,
   isActive,
   overrideMs,
+  isUnlimited,
+  soundEnabled = true,
 }: {
   color: "white" | "black";
   isActive: boolean;
   overrideMs?: number;
+  isUnlimited?: boolean;
+  soundEnabled?: boolean;
 }) {
   const storeMs = useGameStore((s) =>
     color === "white" ? s.whiteTimeRemainingMs : s.blackTimeRemainingMs
   );
   const timeRemainingMs = typeof overrideMs === "number" ? overrideMs : storeMs;
-  const isLowTime = timeRemainingMs <= 10000 && timeRemainingMs > 0;
+  const isLowTime = !isUnlimited && timeRemainingMs <= 30000 && timeRemainingMs > 0;
+  const isCriticalTime = !isUnlimited && timeRemainingMs <= 10000 && timeRemainingMs > 0;
   const lastSecondRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (isActive && isLowTime) {
+    if (soundEnabled && isActive && isCriticalTime) {
       const currentSecond = Math.floor(timeRemainingMs / 1000);
       if (lastSecondRef.current !== currentSecond) {
         lastSecondRef.current = currentSecond;
         playLowTimeSound();
       }
-    } else if (!isLowTime) {
+    } else if (!isCriticalTime) {
       lastSecondRef.current = null;
     }
-  }, [timeRemainingMs, isActive, isLowTime]);
+  }, [timeRemainingMs, isActive, isCriticalTime, soundEnabled]);
+
+  const clockClass = isLowTime
+    ? "bg-[#C2555A]/15 text-[#E07A7F] ring-1 ring-[#C2555A]/40"
+    : isActive
+    ? "bg-[#C9A84C] text-[#101216] shadow-[0_3px_0_#8E732F]"
+    : "bg-[#1E222B] text-[#9BA3B4]";
 
   return (
     <div
       className={cn(
-        "font-stats-mono tabular-nums text-xl sm:text-2xl font-bold tracking-wider px-3 py-1.5 rounded border shrink-0 transition-colors",
-        isActive &&
-          !isLowTime &&
-          "bg-surface border-gold/60 text-primary shadow-[inset_0_1px_0_rgba(229,199,107,0.2)]",
-        !isActive && "bg-surface border-[#1E2534] text-[#9BA3B4]",
-        isLowTime &&
-          isActive &&
-          "bg-red-950/60 border-red-500/60 text-red-400 animate-pulse motion-reduce:animate-none"
+        "font-tabular text-[18px] sm:text-[20px] font-bold px-3.5 py-2 rounded-lg min-w-[84px] sm:min-w-[92px] text-center tracking-tight shrink-0 transition-colors",
+        clockClass
       )}
+      aria-label={`${color} remaining time`}
     >
-      {formatClockTime(timeRemainingMs)}
+      {isUnlimited ? "∞" : formatClockTime(timeRemainingMs)}
     </div>
   );
 });
@@ -75,69 +92,99 @@ export const PlayerCard = memo(function PlayerCard({
   uid,
   name,
   elo,
+  rankLabel,
+  avatarUrl,
   timeRemainingMs,
+  isUnlimited,
   isActive,
   color,
   isBot,
+  isMe,
+  soundEnabled = true,
 }: PlayerCardProps) {
   return (
-    <div
-      className={cn(
-        "flex items-center justify-between gap-3 px-3 py-2.5 sm:px-4 sm:py-3 rounded-md transition-all duration-200 w-full border",
-        isActive
-          ? "bg-[#19202D] border-gold/55 shadow-[0_0_20px_rgba(201,168,76,0.14)]"
-          : "bg-[#141923] border-[#1E2534]"
-      )}
-    >
-      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-        <div className="relative w-10 h-10 rounded overflow-hidden border border-[#1E2534] bg-surface shrink-0">
-          {isBot ? (
+    <div className="w-full py-2 flex items-center justify-between gap-2.5 min-w-0">
+      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        {/* Avatar */}
+        {isBot ? (
+          <div className="w-9 h-9 rounded-lg overflow-hidden bg-[#1E222B] border border-[#282E3A] shrink-0">
             <Image
               src="/assets/icon-play-ai.jpg"
               alt="Stockfish AI"
-              width={40}
-              height={40}
+              width={36}
+              height={36}
               className="w-full h-full object-cover"
             />
-          ) : (
+          </div>
+        ) : avatarUrl ? (
+          <div
+            className={cn(
+              "w-9 h-9 rounded-lg overflow-hidden bg-[#1E222B] border shrink-0",
+              isMe ? "border-[#C9A84C]/40" : "border-[#282E3A]"
+            )}
+          >
             <Image
-              src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(uid)}`}
+              src={avatarUrl}
               alt={name}
-              width={40}
-              height={40}
+              width={36}
+              height={36}
               unoptimized
               className="w-full h-full object-cover"
             />
-          )}
-        </div>
+          </div>
+        ) : (
+          <div
+            className={cn(
+              "w-9 h-9 rounded-lg flex items-center justify-center text-[12px] font-bold shrink-0",
+              isMe
+                ? "bg-[#2B3345] border border-[#C9A84C]/40 text-[#F4F1EA]"
+                : "bg-[#1E222B] border border-[#282E3A] text-[#F4F1EA]"
+            )}
+          >
+            {getInitials(name)}
+          </div>
+        )}
 
-        <div className="flex flex-col gap-0.5 min-w-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <h3 className="font-headline-md text-sm sm:text-base text-text-primary font-bold truncate">
+        {/* Identity + Captured Pieces */}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-wrap">
+            <span className="text-[14px] font-bold text-[#F4F1EA] truncate leading-tight">
               {name}
-            </h3>
+            </span>
+            {typeof elo === "number" && elo > 0 && (
+              <span className="font-tabular text-[12px] font-medium text-[#9BA3B4] shrink-0">
+                ({elo})
+              </span>
+            )}
+            {rankLabel && (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#1E222B] text-[10px] font-semibold text-[#9BA3B4] shrink-0">
+                {rankLabel}
+              </span>
+            )}
             <span
               className={cn(
                 "w-2.5 h-2.5 rounded-[2px] border shrink-0",
                 color === "white"
-                  ? "bg-[#F4F1EA] border-[#1E2534]"
-                  : "bg-[#0D1017] border-[#4D4637]"
+                  ? "bg-[#F4F1EA] border-[#282E3A]"
+                  : "bg-[#101216] border-[#9BA3B4]/50"
               )}
               aria-label={`${color} pieces`}
             />
           </div>
-          <div className="flex items-center gap-2.5 min-w-0 overflow-hidden">
-            {typeof elo === "number" && elo > 0 && (
-              <span className="text-[11px] font-stats-mono tabular-nums text-[#8C93A4]">
-                {elo}
-              </span>
-            )}
+
+          <div className="mt-0.5 min-h-[16px] flex items-center">
             <CapturedPieces color={color} />
           </div>
         </div>
       </div>
 
-      <PlayerClock color={color} isActive={isActive} overrideMs={timeRemainingMs} />
+      <PlayerClock
+        color={color}
+        isActive={isActive}
+        overrideMs={timeRemainingMs}
+        isUnlimited={isUnlimited}
+        soundEnabled={soundEnabled}
+      />
     </div>
   );
 });

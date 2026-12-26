@@ -1,38 +1,65 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
-import { Chess } from "chess.js";
+import Link from "next/link";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import { Chess, type Square } from "chess.js";
+import { toast } from "sonner";
 import { useGameStore } from "@/stores/game.store";
 import { CheckMateBoard, BOARD_HIGHLIGHT_STYLES } from "@/components/chess/CheckMateBoard";
 import { GameRail } from "@/components/landing/GameRail";
+import { useAuth } from "@/hooks/useAuth";
+import { setSoundMuted } from "@/lib/sounds";
 import { PlayerCard } from "./PlayerCard";
 import { GameControls } from "./GameControls";
 import { MoveHistory } from "./MoveHistory";
-import { GameResultModal } from "./GameResultModal";
-import { toast } from "sonner";
-import { useRouter } from "next/navigation";
-import { useAuth } from "@/hooks/useAuth";
+import { GameResultModal, type EloChangesPayload } from "./GameResultModal";
+
+export interface LiveGameInfo {
+  mode?: string;
+  isDemo?: boolean;
+  isBot?: boolean;
+  isUnlimited?: boolean;
+  botDifficulty?: string;
+  whiteUid: string;
+  blackUid: string;
+  whiteDisplayName?: string;
+  blackDisplayName?: string;
+  whiteElo?: number;
+  blackElo?: number;
+  timeControlId?: string;
+  timeControlCategory?: string;
+  stakeAmountCrowns?: number;
+}
 
 interface LiveGameScreenProps {
   gameId: string;
-  gameData: any; // GameInfo from API
+  gameData: LiveGameInfo;
   guestId?: string;
+}
+
+function formatCrownsUsd(crowns: number): string {
+  return `$${(crowns / 100).toFixed(2)}`;
 }
 
 export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProps) {
   const router = useRouter();
-  const { user } = useAuth();
-  
-  const isDemo = gameData.mode === 'demo' || gameData.isDemo;
-  const uid = user?.uid || guestId || (isDemo ? 'spectator_demo' : undefined);
-  const playerColor = uid === gameData.whiteUid ? 'white' : uid === gameData.blackUid ? 'black' : null;
+  const { user, isLoading: isAuthLoading } = useAuth();
+
+  const isDemo = gameData.mode === "demo" || Boolean(gameData.isDemo);
+  const uid = user?.uid || guestId || (isDemo ? "spectator_demo" : undefined);
+  const playerColor: "white" | "black" | null =
+    uid === gameData.whiteUid ? "white" : uid === gameData.blackUid ? "black" : null;
 
   const fen = useGameStore((s) => s.fen);
+  const pgn = useGameStore((s) => s.pgn);
   const status = useGameStore((s) => s.status);
   const result = useGameStore((s) => s.result);
   const resultReason = useGameStore((s) => s.resultReason);
   const payout = useGameStore((s) => s.payout);
-  const eloChanges = useGameStore((s) => s.eloChanges);
+  const eloChanges = useGameStore((s) => s.eloChanges) as EloChangesPayload | null;
   const error = useGameStore((s) => s.error);
   const lastMove = useGameStore((s) => s.lastMove);
   const joinGame = useGameStore((s) => s.joinGame);
@@ -41,73 +68,106 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
   const resign = useGameStore((s) => s.resign);
   const offerDraw = useGameStore((s) => s.offerDraw);
 
-  const [boardWidth, setBoardWidth] = useState(320);
-  const [moveSquares, setMoveSquares] = useState<Record<string, React.CSSProperties>>({});
+  const [isFlipped, setIsFlipped] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
+  const [viewingPly, setViewingPly] = useState<number | null>(null);
+  const [isResultDismissed, setIsResultDismissed] = useState(false);
+
   const [optionSquares, setOptionSquares] = useState<Record<string, React.CSSProperties>>({});
   const [moveFrom, setMoveFrom] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!uid && !isDemo) {
-      toast.error("You are not authenticated to view this game.");
-      router.push('/play');
+    setSoundMuted(!soundOn);
+  }, [soundOn]);
+
+  useEffect(() => {
+    if (isAuthLoading && !guestId && !isDemo) {
       return;
     }
 
-    joinGame(gameId, uid || 'spectator_demo');
+    if (!uid && !isDemo) {
+      toast.error("You are not authenticated to view this game.");
+      router.push("/play");
+      return;
+    }
 
-    const handleResize = () => {
-      const vh = window.innerHeight;
-      const vw = window.innerWidth;
-      const railReserve = vw >= 768 ? 180 : 0;
-      const panelReserve = vw >= 1280 ? 380 : 0;
-      const minDim = Math.max(240, Math.min(vh - 250, vw - railReserve - panelReserve - 48, 720));
-      setBoardWidth(minDim);
-    };
-
-    handleResize();
-    window.addEventListener('resize', handleResize);
+    joinGame(gameId, uid || "spectator_demo");
 
     return () => {
       leaveGame();
-      window.removeEventListener('resize', handleResize);
     };
-  }, [gameId, uid, isDemo, joinGame, leaveGame, router]);
+  }, [gameId, uid, isDemo, guestId, isAuthLoading, joinGame, leaveGame, router]);
 
   useEffect(() => {
     if (error) {
       toast.error(error);
-      router.push('/play');
+      router.push("/play");
     }
   }, [error, router]);
 
-  // Last move highlighting
+  // Reset result dismissal if a new game loads
   useEffect(() => {
-    if (lastMove) {
-      setMoveSquares({
-        [lastMove.from]: BOARD_HIGHLIGHT_STYLES.lastMove,
-        [lastMove.to]: BOARD_HIGHLIGHT_STYLES.lastMove,
-      });
-    } else {
-      setMoveSquares({});
+    setIsResultDismissed(false);
+    setViewingPly(null);
+  }, [gameId]);
+
+  // Clear stale square highlights when board position or scrubbed ply changes
+  useEffect(() => {
+    setMoveFrom(null);
+    setOptionSquares({});
+  }, [viewingPly, fen]);
+
+  // Compute historical board position when user scrubs MoveHistory
+  const { displayFen, displayLastMove, isViewingLive } = useMemo(() => {
+    if (viewingPly === null) {
+      return { displayFen: fen, displayLastMove: lastMove, isViewingLive: true };
     }
-  }, [lastMove]);
+
+    const replay = new Chess();
+    try {
+      const full = new Chess();
+      if (pgn) full.loadPgn(pgn);
+      const verboseMoves = full.history({ verbose: true });
+      const targetPly = Math.max(0, Math.min(viewingPly, verboseMoves.length));
+      if (targetPly === verboseMoves.length) {
+        return { displayFen: fen, displayLastMove: lastMove, isViewingLive: true };
+      }
+      for (let i = 0; i < targetPly; i++) {
+        replay.move(verboseMoves[i]);
+      }
+      const prevMove = targetPly > 0 ? verboseMoves[targetPly - 1] : null;
+      return {
+        displayFen: replay.fen(),
+        displayLastMove: prevMove ? { from: prevMove.from, to: prevMove.to } : null,
+        isViewingLive: false,
+      };
+    } catch {
+      return { displayFen: fen, displayLastMove: lastMove, isViewingLive: true };
+    }
+  }, [fen, pgn, lastMove, viewingPly]);
+
+  const moveSquares = useMemo<Record<string, React.CSSProperties>>(() => {
+    if (!displayLastMove) return {};
+    return {
+      [displayLastMove.from]: BOARD_HIGHLIGHT_STYLES.lastMove,
+      [displayLastMove.to]: BOARD_HIGHLIGHT_STYLES.lastMove,
+    };
+  }, [displayLastMove]);
 
   const getMoveOptions = (square: string) => {
     try {
-      const chess = new Chess(fen === 'start' ? undefined : fen);
-      const moves = chess.moves({
-        square: square as any,
-        verbose: true
-      });
+      const chess = new Chess(fen === "start" ? undefined : fen);
+      const sq = square as Square;
+      const moves = chess.moves({ square: sq, verbose: true });
       if (moves.length === 0) {
         setOptionSquares({});
         return;
       }
-      
+
+      const sourcePiece = chess.get(sq);
       const newSquares: Record<string, React.CSSProperties> = {};
       moves.forEach((move) => {
         const targetPiece = chess.get(move.to);
-        const sourcePiece = chess.get(square as any);
         newSquares[move.to] =
           targetPiece && targetPiece.color !== sourcePiece?.color
             ? BOARD_HIGHLIGHT_STYLES.legalCapture
@@ -115,49 +175,59 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
       });
       newSquares[square] = BOARD_HIGHLIGHT_STYLES.selected;
       setOptionSquares(newSquares);
-    } catch (e) {
+    } catch {
       setOptionSquares({});
     }
   };
 
+  const canInteract = status === "active" && isViewingLive && Boolean(playerColor);
+
   const onPieceDragBegin = (piece: string, sourceSquare: string) => {
-    // Only show dots if it's our piece
-    if (status !== 'active') return;
-    if ((playerColor === 'white' && piece[0] !== 'w') || (playerColor === 'black' && piece[0] !== 'b')) return;
-    
+    if (!canInteract) return;
+    if ((playerColor === "white" && piece[0] !== "w") || (playerColor === "black" && piece[0] !== "b")) {
+      return;
+    }
     getMoveOptions(sourceSquare);
   };
 
   const onSquareClick = (square: string) => {
-    if (status !== 'active') return;
-    const chess = new Chess(fen === 'start' ? undefined : fen);
-    const piece = chess.get(square as any);
+    if (!canInteract) return;
+    const chess = new Chess(fen === "start" ? undefined : fen);
+    const sq = square as Square;
+    const piece = chess.get(sq);
 
-    // If we have a square selected, try to move there
     if (moveFrom) {
-      // If we clicked our own piece again, just re-select it
-      if (piece && ((playerColor === 'white' && piece.color === 'w') || (playerColor === 'black' && piece.color === 'b'))) {
+      if (
+        piece &&
+        ((playerColor === "white" && piece.color === "w") ||
+          (playerColor === "black" && piece.color === "b"))
+      ) {
         setMoveFrom(square);
         getMoveOptions(square);
         return;
       }
-      
-      const moveString = moveFrom + square + (chess.get(moveFrom as any)?.type === 'p' && (square[1] === '1' || square[1] === '8') ? 'q' : '');
-      const isLegal = chess.moves({ verbose: true }).find((m: any) => m.from === moveFrom && m.to === square);
+
+      const fromPiece = chess.get(moveFrom as Square);
+      const isPromotion =
+        fromPiece?.type === "p" && (square[1] === "1" || square[1] === "8");
+      const moveString = `${moveFrom}${square}${isPromotion ? "q" : ""}`;
+      const isLegal = chess
+        .moves({ verbose: true })
+        .some((m) => m.from === moveFrom && m.to === square);
 
       if (isLegal && uid) {
         makeMove(moveString, uid);
-        setMoveFrom(null);
-        setOptionSquares({});
-      } else {
-        setMoveFrom(null);
-        setOptionSquares({});
       }
+      setMoveFrom(null);
+      setOptionSquares({});
       return;
     }
 
-    // No square selected yet
-    if (piece && ((playerColor === 'white' && piece.color === 'w') || (playerColor === 'black' && piece.color === 'b'))) {
+    if (
+      piece &&
+      ((playerColor === "white" && piece.color === "w") ||
+        (playerColor === "black" && piece.color === "b"))
+    ) {
       setMoveFrom(square);
       getMoveOptions(square);
     } else {
@@ -168,42 +238,52 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
   const onDrop = (sourceSquare: string, targetSquare: string, piece: string) => {
     setOptionSquares({});
     setMoveFrom(null);
-    if (status !== 'active') return false;
-    
-    const move = sourceSquare + targetSquare + (piece[1] === 'P' && (targetSquare[1] === '1' || targetSquare[1] === '8') ? 'q' : '');
-    
-    if (uid) {
-      makeMove(move, uid);
+    if (!canInteract || !uid) return false;
+
+    try {
+      const chess = new Chess(fen === "start" ? undefined : fen);
+      const isLegal = chess
+        .moves({ verbose: true })
+        .some((m) => m.from === sourceSquare && m.to === targetSquare);
+      if (!isLegal) return false;
+    } catch {
+      return false;
     }
-    return true; // react-chessboard will optimistically update if we return true
+
+    const isPromotion =
+      piece[1] === "P" && (targetSquare[1] === "1" || targetSquare[1] === "8");
+    const move = `${sourceSquare}${targetSquare}${isPromotion ? "q" : ""}`;
+
+    makeMove(move, uid);
+    return true;
   };
 
-  const checkSquareStyles = useMemo(() => {
+  const checkSquareStyles = useMemo<Record<string, React.CSSProperties>>(() => {
     try {
-      const chess = new Chess(fen === 'start' ? undefined : fen);
+      const chess = new Chess(displayFen === "start" ? undefined : displayFen);
       if (chess.inCheck()) {
-        const turnColor = chess.turn(); // 'w' or 'b'
-      // Find the king's square
-      const board = chess.board();
-      for (let i = 0; i < 8; i++) {
-        for (let j = 0; j < 8; j++) {
-          const piece = board[i][j];
-          if (piece && piece.type === 'k' && piece.color === turnColor) {
-            return {
-              [piece.square]: {
-                background: "radial-gradient(circle, rgba(255,0,0,.6) 10%, rgba(255,0,0,0) 80%)",
-                boxShadow: "inset 0 0 15px rgba(255, 0, 0, 0.5)",
-              }
-            };
+        const turnColor = chess.turn();
+        const board = chess.board();
+        for (let i = 0; i < 8; i++) {
+          for (let j = 0; j < 8; j++) {
+            const piece = board[i][j];
+            if (piece && piece.type === "k" && piece.color === turnColor) {
+              return {
+                [piece.square]: {
+                  background:
+                    "radial-gradient(circle, rgba(194,85,90,0.65) 12%, rgba(194,85,90,0) 80%)",
+                  boxShadow: "inset 0 0 14px rgba(194, 85, 90, 0.55)",
+                },
+              };
+            }
           }
         }
       }
-      }
-    } catch (e) {
+    } catch {
       // Ignore invalid FEN errors during intermediate states
     }
     return {};
-  }, [fen]);
+  }, [displayFen]);
 
   const mergedSquareStyles = useMemo(
     () => ({
@@ -214,119 +294,219 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
     [moveSquares, optionSquares, checkSquareStyles]
   );
 
-  if (!uid && !isDemo) return <div className="text-white text-center mt-20">Authenticating...</div>;
+  if ((isAuthLoading && !guestId && !isDemo) || (!uid && !isDemo)) {
+    return (
+      <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex items-center justify-center">
+        Authenticating...
+      </div>
+    );
+  }
+
+  const activeTurnToken = fen === "start" ? "w" : fen.split(" ")[1] || "w";
+  const baseOrientation: "white" | "black" = playerColor || "white";
+  const effectiveOrientation: "white" | "black" = isFlipped
+    ? baseOrientation === "white"
+      ? "black"
+      : "white"
+    : baseOrientation;
+
+  const myName = playerColor
+    ? user?.displayName || "Guest"
+    : gameData.whiteDisplayName || "White";
+  const opponentName = gameData.isBot
+    ? `Stockfish (${gameData.botDifficulty || "Casual"})`
+    : playerColor === "black"
+    ? gameData.whiteDisplayName || "Opponent"
+    : gameData.blackDisplayName || "Opponent";
+
+  const whiteCardProps = {
+    uid: gameData.whiteUid,
+    name: playerColor === "white" ? myName : gameData.whiteDisplayName || opponentName,
+    elo: gameData.whiteElo,
+    avatarUrl: playerColor === "white" ? user?.avatarUrl : null,
+    isBot: Boolean(gameData.isBot && playerColor === "black"),
+    isMe: playerColor === "white",
+    color: "white" as const,
+    isActive: status === "active" && activeTurnToken === "w",
+    isUnlimited: Boolean(gameData.isUnlimited),
+    soundEnabled: soundOn,
+  };
+
+  const blackCardProps = {
+    uid: gameData.blackUid,
+    name: playerColor === "black" ? myName : gameData.blackDisplayName || opponentName,
+    elo: gameData.blackElo,
+    avatarUrl: playerColor === "black" ? user?.avatarUrl : null,
+    isBot: Boolean(gameData.isBot && playerColor !== "black"),
+    isMe: playerColor === "black",
+    color: "black" as const,
+    isActive: status === "active" && activeTurnToken === "b",
+    isUnlimited: Boolean(gameData.isUnlimited),
+    soundEnabled: soundOn,
+  };
+
+  const topPlayerProps = effectiveOrientation === "white" ? blackCardProps : whiteCardProps;
+  const bottomPlayerProps = effectiveOrientation === "white" ? whiteCardProps : blackCardProps;
+
+  const potCrowns = (gameData.stakeAmountCrowns ?? 0) * 2;
+  const modeLabel = `${gameData.isBot ? "Stockfish AI" : gameData.timeControlCategory || "Live Match"}${
+    gameData.timeControlId ? ` • ${gameData.timeControlId}` : ""
+  }`;
 
   return (
-    <div className="min-h-screen bg-surface text-text-primary flex flex-col">
+    <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex flex-col">
       <GameRail />
 
-      <main className="flex-1 md:pl-[180px] pb-24 md:pb-4 flex flex-col">
-      <div className="flex-1 flex flex-col xl:flex-row items-center xl:items-stretch justify-center gap-4 lg:gap-8 p-3 sm:p-4 lg:p-6 relative overflow-hidden">
-        {/* Background glow effects */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[80vw] h-[80vw] max-w-[900px] max-h-[900px] bg-gold/5 rounded-full blur-[100px] pointer-events-none" />
-
-        {status === 'connecting' && (
-          <div className="absolute inset-0 bg-surface/85 backdrop-blur-sm z-50 flex flex-col items-center justify-center">
-            <div className="animate-spin motion-reduce:animate-none w-10 h-10 border-4 border-gold border-t-transparent rounded-full mb-3" />
-            <h2 className="text-text-primary font-headline-md text-lg font-bold">Connecting to match...</h2>
+      <main className="flex-1 md:pl-[180px] pb-24 md:pb-8 min-w-0 relative">
+        {status === "connecting" && (
+          <div className="fixed inset-0 md:left-[180px] bg-[#161920]/85 backdrop-blur-sm z-40 flex flex-col items-center justify-center gap-3">
+            <div className="animate-spin motion-reduce:animate-none w-10 h-10 border-4 border-[#C9A84C] border-t-transparent rounded-full" />
+            <h2 className="text-[#F4F1EA] font-headline-md text-lg font-bold">
+              Connecting to match...
+            </h2>
           </div>
         )}
 
-        {status === 'waiting' && (
-          <div className="absolute inset-0 bg-surface/85 backdrop-blur-sm z-50 flex flex-col items-center justify-center">
-            <h2 className="text-text-primary font-headline-md text-lg font-bold">Waiting for opponent to connect...</h2>
+        {status === "waiting" && (
+          <div className="fixed inset-0 md:left-[180px] bg-[#161920]/85 backdrop-blur-sm z-40 flex flex-col items-center justify-center gap-2">
+            <h2 className="text-[#F4F1EA] font-headline-md text-lg font-bold">
+              Waiting for opponent to connect...
+            </h2>
           </div>
         )}
 
-        <div className="w-full flex flex-col items-center max-w-[780px] z-10 shrink-0 lg:self-center gap-2.5">
-          {/* Opponent / Top Player Card */}
-          <div className="w-full" style={{ maxWidth: boardWidth + 6 }}>
-            <PlayerCard 
-              uid={playerColor === 'black' ? gameData.whiteUid : gameData.blackUid}
-              name={gameData.isBot ? `Stockfish (${gameData.botDifficulty})` : playerColor ? "Opponent" : "Simulated Black"}
-              isBot={gameData.isBot}
-              color={playerColor === 'black' ? 'white' : 'black'}
-              isActive={
-                playerColor 
-                  ? ((playerColor === 'white' && fen.split(' ')[1] === 'b') || (playerColor === 'black' && fen.split(' ')[1] === 'w'))
-                  : (fen.split(' ')[1] === 'b')
-              }
-            />
+        <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4">
+          {/* Subtle Room Header */}
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <Link
+              href="/"
+              className="min-h-[44px] px-2.5 -ml-2.5 rounded-lg text-[13px] font-semibold text-[#9BA3B4] hover:text-[#F4F1EA] hover:bg-[#1E222B] inline-flex items-center gap-1.5 transition-colors"
+            >
+              <ArrowBackIcon sx={{ fontSize: 16 }} aria-hidden="true" />
+              <span>Play Hub</span>
+            </Link>
+
+            {status === "completed" && isResultDismissed && (
+              <button
+                type="button"
+                onClick={() => setIsResultDismissed(false)}
+                className="min-h-[44px] px-3.5 rounded-lg bg-[#1E222B] hover:bg-[#252A36] text-xs font-semibold text-[#C9A84C] cursor-pointer"
+              >
+                Show Match Result
+              </button>
+            )}
           </div>
 
-          {/* Board */}
-          <CheckMateBoard
-            id={`game-board-${gameId}`}
-            boardWidthPx={boardWidth}
-            position={fen}
-            onPieceDrop={onDrop}
-            onSquareClick={onSquareClick}
-            onPieceDragBegin={onPieceDragBegin}
-            onPieceDragEnd={() => setOptionSquares({})}
-            isDraggablePiece={({ piece }) => playerColor ? piece.startsWith(playerColor === 'white' ? 'w' : 'b') : false}
-            boardOrientation={(playerColor || 'white') as 'white' | 'black'}
-            customSquareStyles={mergedSquareStyles}
-            showBoardNotation={true}
-            animationDuration={180}
-          />
+          {/* 2-Column Live Arena Layout */}
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-5 lg:gap-7 items-start">
+            {/* LEFT / CENTER — BOARD STAGE */}
+            <section
+              aria-label="Live Chessboard Arena"
+              className="w-full max-w-[660px] mx-auto lg:mx-0 min-w-0"
+            >
+              <PlayerCard {...topPlayerProps} />
 
-          {/* My / Bottom Player Card */}
-          <div className="w-full" style={{ maxWidth: boardWidth + 6 }}>
-            <PlayerCard 
-              uid={playerColor ? uid : gameData.whiteUid}
-              name={playerColor ? (user ? user.displayName || "Anonymous" : "Guest") : "Simulated White"}
-              color={playerColor || 'white'}
-              isActive={
-                playerColor 
-                  ? ((playerColor === 'white' && fen.split(' ')[1] === 'w') || (playerColor === 'black' && fen.split(' ')[1] === 'b'))
-                  : (fen.split(' ')[1] === 'w')
-              }
-            />
+              <div className="my-1">
+                <CheckMateBoard
+                  id={`game-board-${gameId}`}
+                  position={displayFen}
+                  onPieceDrop={onDrop}
+                  onSquareClick={onSquareClick}
+                  onPieceDragBegin={onPieceDragBegin}
+                  onPieceDragEnd={() => setOptionSquares({})}
+                  isDraggablePiece={({ piece }) =>
+                    canInteract &&
+                    Boolean(playerColor) &&
+                    piece.startsWith(playerColor === "white" ? "w" : "b")
+                  }
+                  boardOrientation={effectiveOrientation}
+                  customSquareStyles={mergedSquareStyles}
+                  showBoardNotation={true}
+                  animationDuration={180}
+                />
+              </div>
+
+              <PlayerCard {...bottomPlayerProps} />
+            </section>
+
+            {/* RIGHT PANEL — 360px Fixed Width on Desktop, Stacked on Mobile */}
+            <aside
+              aria-label="Match Controls and Move History"
+              className="w-full lg:w-[360px] bg-[#1E222B] rounded-xl flex flex-col overflow-hidden"
+            >
+              {/* 1. MATCH HEADER */}
+              <div className="px-4 py-3.5 border-b border-[#282E3A] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[14px] font-bold text-[#F4F1EA] capitalize truncate">
+                    {modeLabel}
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        status === "completed" ? "bg-[#9BA3B4]" : "bg-[#4B9B6E]"
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="font-tabular text-[11px] font-semibold text-[#9BA3B4]">
+                      {status === "completed" ? "Finished" : "Live"}
+                    </span>
+                  </div>
+                </div>
+
+                {potCrowns > 0 ? (
+                  <div className="flex items-center justify-between gap-2 bg-[#161920] rounded-lg px-3 py-2">
+                    <div className="inline-flex items-center gap-2 min-w-0">
+                      <Image
+                        src="/Crown Coin Logo Official.png"
+                        alt=""
+                        width={16}
+                        height={16}
+                        className="w-4 h-4 object-contain shrink-0"
+                      />
+                      <span className="font-tabular text-[12px] font-bold text-[#C9A84C] truncate">
+                        {potCrowns.toLocaleString()} Crowns Pot • 0% Rake
+                      </span>
+                    </div>
+                    <span className="font-tabular text-[11px] text-[#9BA3B4] shrink-0">
+                      {formatCrownsUsd(potCrowns)}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 bg-[#161920] rounded-lg px-3 py-2 text-[12px] text-[#9BA3B4]">
+                    <span>{gameData.isBot ? "Stockfish Practice" : "Casual / Ranked Match"}</span>
+                    <span className="font-tabular">0% Rake</span>
+                  </div>
+                )}
+              </div>
+
+              {/* 2. MOVE HISTORY + SCRUBBING */}
+              <MoveHistory viewingPly={viewingPly} onSelectPly={setViewingPly} />
+
+              {/* 3. MATCH CONTROLS */}
+              <GameControls
+                status={status}
+                canAct={Boolean(playerColor)}
+                soundOn={soundOn}
+                onResign={() => uid && resign(uid)}
+                onOfferDraw={() => uid && offerDraw(uid)}
+                onFlipBoard={() => setIsFlipped((prev) => !prev)}
+                onToggleSound={() => setSoundOn((prev) => !prev)}
+              />
+            </aside>
           </div>
         </div>
 
-        {/* Right Tactical Panel (Stitch Screen 3 style) */}
-        <aside className="w-full xl:w-[340px] flex flex-col max-h-[420px] xl:max-h-[760px] z-10 self-stretch xl:self-center shrink-0 rounded-md bg-[#141923] border border-[#1E2534] shadow-[0_4px_0_#07090D] overflow-hidden">
-          <div className="px-4 py-3 border-b border-[#1E2534] flex items-center justify-between gap-2 bg-[#10151E]">
-            <div className="min-w-0">
-              <div className="text-xs font-headline-md font-bold text-text-primary capitalize truncate">
-                {gameData.timeControlCategory || 'Live Match'}
-                {gameData.stakeAmountCrowns > 0
-                  ? ` • ${gameData.stakeAmountCrowns * 2} 👑 Pot (0% Rake)`
-                  : ' • Casual'}
-              </div>
-            </div>
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-stats-mono uppercase text-emerald-400 shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse motion-reduce:animate-none" />
-              Live
-            </span>
-          </div>
-
-          <div className="flex-1 min-h-[180px] xl:min-h-[300px] overflow-hidden">
-            <MoveHistory />
-          </div>
-
-          {status === 'active' && (
-            <div className="p-3 bg-[#10151E]">
-              <GameControls 
-                status={status}
-                onResign={() => uid && resign(uid)}
-                onOfferDraw={() => uid && offerDraw(uid)}
-              />
-            </div>
-          )}
-        </aside>
-
-        <GameResultModal 
-          isOpen={status === 'completed'}
+        <GameResultModal
+          isOpen={status === "completed" && !isResultDismissed}
           result={result}
           reason={resultReason}
           playerColor={playerColor}
+          playerName={myName}
+          opponentName={opponentName}
           payout={payout}
           eloChanges={eloChanges}
-          onClose={() => router.push('/play')}
+          onReviewBoard={() => setIsResultDismissed(true)}
         />
-      </div>
       </main>
     </div>
   );

@@ -1,5 +1,4 @@
-import { apiClient as api } from './client';
-import { Rank } from '@checkmate/shared-types';
+import { apiClient as api, unwrapApiResponse } from './client';
 
 export interface GameInfo {
   id: string;
@@ -12,30 +11,53 @@ export interface GameInfo {
   createdAt: { _seconds: number; _nanoseconds: number };
 }
 
-export const createBotGame = async (difficulty: string, timeControlId: string, playerColor: string = 'random') => {
-  const data: any = await api.post('/v1/games/bot', { difficulty, timeControlId, playerColor });
-  return data.data; // { gameId: string }
+export interface GameHistoryResponse {
+  games: GameInfo[];
+  total: number;
+  page: number;
+}
+
+export const createBotGame = async (
+  difficulty: string,
+  timeControlId: string,
+  playerColor: string = 'random'
+): Promise<{ gameId: string }> => {
+  const res = await api.post('/v1/games/bot', {
+    difficulty,
+    timeControlId,
+    playerColor,
+  });
+  return unwrapApiResponse<{ gameId: string }>(res, 'Failed to create bot game');
 };
 
-export const createPlayOnlineGame = async (timeControlId: string, guestId?: string) => {
-  const headers: any = {};
+export const createPlayOnlineGame = async (
+  timeControlId: string,
+  guestId?: string
+): Promise<{ queued: boolean }> => {
+  const headers: Record<string, string> = {};
   if (guestId) {
     headers['X-Guest-Id'] = guestId;
   }
-  const data: any = await api.post('/v1/games/online', { timeControlId }, { headers });
-  return data.data; // { queued: true }
+  const res = await api.post('/v1/games/online', { timeControlId }, { headers });
+  return unwrapApiResponse<{ queued: boolean }>(res, 'Failed to queue online game');
 };
 
-export const getGame = async (gameId: string, guestId?: string) => {
-  const headers: any = {};
+export const getGame = async (
+  gameId: string,
+  guestId?: string
+): Promise<GameInfo & Record<string, unknown>> => {
+  const headers: Record<string, string> = {};
   if (guestId) {
     headers['X-Guest-Id'] = guestId;
   }
-  const data: any = await api.get(`/v1/games/${gameId}`, { headers });
-  return data.data.game;
+  const res = await api.get(`/v1/games/${encodeURIComponent(gameId)}`, { headers });
+  return unwrapApiResponse<{ game: GameInfo & Record<string, unknown> }>(res, 'Game not found').game;
 };
 
-export const getGameHistory = async (page: number = 1, limit: number = 20) => {
-  const data: any = await api.get(`/v1/games/history?page=${page}&limit=${limit}`);
-  return data.data; // { games: GameInfo[], total: number, page: number }
+export const getGameHistory = async (
+  page: number = 1,
+  limit: number = 20
+): Promise<GameHistoryResponse> => {
+  const res = await api.get('/v1/games/history', { params: { page, limit } });
+  return unwrapApiResponse<GameHistoryResponse>(res, 'Failed to load game history');
 };

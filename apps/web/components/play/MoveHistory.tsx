@@ -6,7 +6,7 @@ import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import LastPageIcon from "@mui/icons-material/LastPage";
 import { Chess } from "chess.js";
-import { useGameStore } from "@/stores/game.store";
+import { useGameStore } from "@/store/game.store";
 import { cn } from "@/lib/utils/cn";
 
 interface MoveHistoryProps {

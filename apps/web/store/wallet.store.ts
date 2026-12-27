@@ -6,6 +6,7 @@ interface WalletState {
   isLoading: boolean;
   setWallet: (wallet: Wallet) => void;
   setLoading: (loading: boolean) => void;
+  clearWallet: () => void;
   creditCrowns: (amountCrowns: number) => void;
   debitCrowns: (amountCrowns: number) => void;
 }
@@ -15,6 +16,7 @@ export const useWalletStore = create<WalletState>()((set) => ({
   isLoading: true,
   setWallet: (wallet) => set({ wallet, isLoading: false }),
   setLoading: (isLoading) => set({ isLoading }),
+  clearWallet: () => set({ wallet: null, isLoading: false }),
   creditCrowns: (amount) =>
     set((state) => ({
       wallet: state.wallet
@@ -24,7 +26,7 @@ export const useWalletStore = create<WalletState>()((set) => ({
   debitCrowns: (amount) =>
     set((state) => ({
       wallet: state.wallet
-        ? { ...state.wallet, availableBalance: state.wallet.availableBalance - amount }
+        ? { ...state.wallet, availableBalance: Math.max(0, state.wallet.availableBalance - amount) }
         : null,
     })),
 }));

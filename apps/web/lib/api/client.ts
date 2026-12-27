@@ -56,3 +56,11 @@ apiClient.interceptors.response.use(
     return Promise.reject(err.response?.data ?? err);
   }
 );
+
+export function unwrapApiResponse<T>(raw: unknown, fallbackError: string): T {
+  const envelope = raw as { data?: T | null; message?: string } | null | undefined;
+  if (!envelope || envelope.data === undefined || envelope.data === null) {
+    throw new Error(envelope?.message || fallbackError);
+  }
+  return envelope.data;
+}

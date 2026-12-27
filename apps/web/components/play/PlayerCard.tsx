@@ -4,7 +4,7 @@ import { memo, useEffect, useRef } from "react";
 import Image from "next/image";
 import { cn } from "@/lib/utils/cn";
 import { playLowTimeSound } from "@/lib/sounds";
-import { useGameStore } from "@/stores/game.store";
+import { useGameStore } from "@/store/game.store";
 import { CapturedPieces } from "./CapturedPieces";
 
 interface PlayerCardProps {

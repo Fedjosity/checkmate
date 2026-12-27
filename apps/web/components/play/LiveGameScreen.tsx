@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { Chess, type Square } from "chess.js";
 import { toast } from "sonner";
-import { useGameStore } from "@/stores/game.store";
+import { useGameStore } from "@/store/game.store";
 import { CheckMateBoard, BOARD_HIGHLIGHT_STYLES } from "@/components/chess/CheckMateBoard";
 import { GameRail } from "@/components/landing/GameRail";
 import { useAuth } from "@/hooks/useAuth";

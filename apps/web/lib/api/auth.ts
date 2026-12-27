@@ -1,4 +1,11 @@
-import { apiClient } from './client';
+import { apiClient, unwrapApiResponse } from './client';
+
+export interface GuestSessionResponse {
+  guestId: string;
+  displayName: string;
+  elo: number;
+  expiresAt: string;
+}
 
 export const registerUser = (data: {
   displayName?: string;
@@ -14,7 +21,7 @@ export const verifyEmailOTP = (code: string) =>
 export const resendVerificationEmail = () =>
   apiClient.post('/v1/auth/resend-verification', {});
 
-export const createGuestSession = async () => {
-  const res: any = await apiClient.post('/v1/auth/guest', {});
-  return res.data; // { guestId, displayName, elo, expiresAt }
+export const createGuestSession = async (): Promise<GuestSessionResponse> => {
+  const res = await apiClient.post('/v1/auth/guest', {});
+  return unwrapApiResponse<GuestSessionResponse>(res, 'Failed to create guest session');
 };

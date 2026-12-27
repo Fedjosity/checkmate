@@ -1,23 +1,29 @@
 import { Request, Response, NextFunction } from 'express';
-import { auth } from '../config/firebase.config';
+import { auth, db } from '../config/firebase.config';
 import { AppError } from '../utils/errors';
 import { getGuestSession } from '../services/guestSession.service';
 
-export const requireAuth = async (req: Request, res: Response, next: NextFunction) => {
+function extractBearerToken(req: Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token || token === 'undefined' || token === 'null') return null;
+  return token;
+}
+
+export const requireAuth = async (req: Request, _res: Response, next: NextFunction) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    const token = extractBearerToken(req);
+    if (!token) {
       throw new AppError('Unauthorized: Missing or invalid token', 401);
     }
 
-    const token = authHeader.split('Bearer ')[1];
     const decodedToken = await auth.verifyIdToken(token);
-    
-    // Attach user to request (requires extending Express.Request)
-    (req as any).user = decodedToken;
-    
+    req.user = decodedToken;
+    req.isGuest = false;
     next();
-  } catch (error) {
+  } catch (err) {
+    if (err instanceof AppError) return next(err);
     next(new AppError('Unauthorized: Invalid token', 401));
   }
 };
@@ -28,13 +34,10 @@ export const requireAuth = async (req: Request, res: Response, next: NextFunctio
  */
 export const optionalAuth = async (req: Request, _res: Response, next: NextFunction) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.split('Bearer ')[1];
-      if (token && token !== 'undefined' && token !== 'null' && token.trim().length > 0) {
-        const decodedToken = await auth.verifyIdToken(token);
-        (req as Request & { user?: typeof decodedToken }).user = decodedToken;
-      }
+    const token = extractBearerToken(req);
+    if (token) {
+      req.user = await auth.verifyIdToken(token);
+      req.isGuest = false;
     }
   } catch {
     // Ignore invalid/expired token on optional-auth routes; caller sees req.user === undefined
@@ -43,50 +46,61 @@ export const optionalAuth = async (req: Request, _res: Response, next: NextFunct
 };
 
 /**
+ * Enforces server-side admin role verification against Firestore (never trusts client claims alone).
+ * Must run after requireAuth.
+ */
+export const requireAdmin = async (req: Request, _res: Response, next: NextFunction) => {
+  try {
+    const uid = req.user?.uid;
+    if (!uid) {
+      return next(new AppError('Unauthorized', 401));
+    }
+
+    const userSnap = await db.collection('users').doc(uid).get();
+    const role = userSnap.data()?.role;
+    if (role !== 'admin') {
+      return next(new AppError('Forbidden: Admin access required', 403));
+    }
+
+    next();
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
  * Middleware that accepts both authenticated Firebase users AND guest sessions.
  * Used for endpoints accessible to guests (e.g., Play Online, Bot games).
- *
- * - Firebase Bearer token → req.user, req.isGuest = false
- * - X-Guest-Id header → req.guestUser, req.isGuest = true
- * - Neither → 401
  */
-export const allowGuestOrAuth = async (req: Request, res: Response, next: NextFunction) => {
+export const allowGuestOrAuth = async (req: Request, _res: Response, next: NextFunction) => {
   try {
-    const authHeader = req.headers.authorization;
-
-    // Try Firebase auth first if a valid-looking token is provided
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.split('Bearer ')[1];
-      if (token && token !== 'undefined' && token !== 'null' && token.trim().length > 0) {
-        try {
-          const decodedToken = await auth.verifyIdToken(token);
-          (req as any).user = decodedToken;
-          (req as any).isGuest = false;
-          return next();
-        } catch (tokenErr) {
-          // Token verification failed; proceed to check guest headers
-        }
+    const token = extractBearerToken(req);
+    if (token) {
+      try {
+        req.user = await auth.verifyIdToken(token);
+        req.isGuest = false;
+        return next();
+      } catch {
+        // Token verification failed; fall through to guest header check
       }
     }
 
-    // Fall back to guest session
-    const guestId = req.headers['x-guest-id'] as string;
+    const guestIdHeader = req.headers['x-guest-id'];
+    const guestId = typeof guestIdHeader === 'string' ? guestIdHeader.trim() : '';
     if (guestId) {
       const guestSession = getGuestSession(guestId);
       if (guestSession) {
-        (req as any).guestUser = guestSession;
-        (req as any).isGuest = true;
+        req.guestUser = guestSession;
+        req.isGuest = true;
         return next();
       }
     }
 
-    // Neither valid auth nor valid guest
     throw new AppError('Unauthorized: Provide a valid token or guest session', 401);
-  } catch (error) {
-    if (error instanceof AppError) {
-      return next(error);
+  } catch (err) {
+    if (err instanceof AppError) {
+      return next(err);
     }
     next(new AppError('Unauthorized: Invalid credentials', 401));
   }
 };
-

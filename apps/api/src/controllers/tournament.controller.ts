@@ -6,10 +6,6 @@ import { logger } from '../utils/logger';
 import { listTournamentsQuerySchema } from '../schemas/tournament.schema';
 import { CreateTournamentPayload } from '@checkmate/shared-types';
 
-interface AuthedRequest extends Request {
-  user?: { uid: string; role?: string };
-}
-
 function handleControllerError(res: Response, err: unknown, fallbackMessage: string): void {
   if (err instanceof AppError) {
     res.status(err.statusCode).json(error(err.message));
@@ -21,7 +17,7 @@ function handleControllerError(res: Response, err: unknown, fallbackMessage: str
 }
 
 export const tournamentController = {
-  async list(req: AuthedRequest, res: Response): Promise<void> {
+  async list(req: Request, res: Response): Promise<void> {
     try {
       const parsed = listTournamentsQuerySchema.safeParse(req.query);
       if (!parsed.success) {
@@ -53,7 +49,7 @@ export const tournamentController = {
     }
   },
 
-  async create(req: AuthedRequest, res: Response): Promise<void> {
+  async create(req: Request, res: Response): Promise<void> {
     try {
       const uid = req.user?.uid;
       if (!uid) {
@@ -70,7 +66,7 @@ export const tournamentController = {
     }
   },
 
-  async register(req: AuthedRequest, res: Response): Promise<void> {
+  async register(req: Request, res: Response): Promise<void> {
     try {
       const uid = req.user?.uid;
       if (!uid) {
@@ -89,7 +85,7 @@ export const tournamentController = {
     }
   },
 
-  async start(req: AuthedRequest, res: Response): Promise<void> {
+  async start(req: Request, res: Response): Promise<void> {
     try {
       const uid = req.user?.uid;
       if (!uid) {
@@ -108,7 +104,7 @@ export const tournamentController = {
     }
   },
 
-  async recordResult(req: AuthedRequest, res: Response): Promise<void> {
+  async recordResult(req: Request, res: Response): Promise<void> {
     try {
       const actorUid = req.user?.uid;
       if (!actorUid) {

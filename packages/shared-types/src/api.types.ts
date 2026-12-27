@@ -1,11 +1,13 @@
-export interface ApiResponse<T = any> {
+import type { LeaderboardEntry } from './user.types';
+
+export interface ApiResponse<T = unknown> {
   success: boolean;
   message: string;
   data: T | null;
 }
 
 export interface LeaderboardResponse {
-  players: import('./user.types').LeaderboardEntry[];
+  players: LeaderboardEntry[];
   myRank: number | null;
   total: number;
 }

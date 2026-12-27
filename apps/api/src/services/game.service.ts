@@ -1,12 +1,15 @@
+import crypto from 'crypto';
 import { db } from '../config/firebase.config';
 import * as admin from 'firebase-admin';
 import { QueueEntry } from './matchmaking.service';
 import { stockfishService } from './stockfish.service';
 import { redisService, LiveGameState } from './redis.service';
-import { resolveTimeControl, NO_TIMER_ID } from '@checkmate/shared-types';
+import { resolveTimeControl } from '@checkmate/shared-types';
+
+const MAX_HISTORY_LIMIT = 50;
 
 export const createGame = async (playerA: QueueEntry, playerB: QueueEntry): Promise<string> => {
-  const isAWhite = Math.random() < 0.5;
+  const isAWhite = crypto.randomInt(2) === 0;
   const whiteUid = isAWhite ? playerA.uid : playerB.uid;
   const blackUid = isAWhite ? playerB.uid : playerA.uid;
 
@@ -93,7 +96,7 @@ export const createBotGame = async (params: {
   } else if (params.playerColor === 'black') {
     playerIsWhite = false;
   } else {
-    playerIsWhite = Math.random() < 0.5;
+    playerIsWhite = crypto.randomInt(2) === 0;
   }
 
   const gameDocRef = db.collection('games').doc();
@@ -169,6 +172,8 @@ export const getGame = async (gameId: string) => {
 };
 
 export const getGameHistory = async (uid: string, page: number = 1, limit: number = 20) => {
+  const safePage = Math.max(1, Math.floor(page));
+  const safeLimit = Math.min(MAX_HISTORY_LIMIT, Math.max(1, Math.floor(limit)));
   const gamesRef = db.collection('games');
 
   // Query games where user is white or black and game is completed
@@ -178,42 +183,48 @@ export const getGameHistory = async (uid: string, page: number = 1, limit: numbe
       .where('whiteUid', '==', uid)
       .where('status', '==', 'completed')
       .orderBy('createdAt', 'desc')
-      .limit(limit * 2) // fetch extra to merge
+      .limit(safeLimit * 2) // fetch extra to merge
       .get(),
     gamesRef
       .where('blackUid', '==', uid)
       .where('status', '==', 'completed')
       .orderBy('createdAt', 'desc')
-      .limit(limit * 2)
+      .limit(safeLimit * 2)
       .get(),
   ]);
 
+  interface StoredGameRecord {
+    id: string;
+    createdAt?: { toMillis?: () => number };
+    [key: string]: unknown;
+  }
+
   // Merge and sort
-  const allGames = [
-    ...whiteSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
-    ...blackSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+  const allGames: StoredGameRecord[] = [
+    ...whiteSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) })),
+    ...blackSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) })),
   ];
 
   // Deduplicate
   const seen = new Set<string>();
-  const unique = allGames.filter((g: any) => {
+  const unique = allGames.filter((g) => {
     if (seen.has(g.id)) return false;
     seen.add(g.id);
     return true;
   });
 
   // Sort by createdAt desc
-  unique.sort((a: any, b: any) => {
+  unique.sort((a, b) => {
     const aTime = a.createdAt?.toMillis?.() ?? 0;
     const bTime = b.createdAt?.toMillis?.() ?? 0;
     return bTime - aTime;
   });
 
   // Paginate
-  const offset = (page - 1) * limit;
-  const paginated = unique.slice(offset, offset + limit);
+  const offset = (safePage - 1) * safeLimit;
+  const paginated = unique.slice(offset, offset + safeLimit);
 
-  return { games: paginated, total: unique.length, page };
+  return { games: paginated, total: unique.length, page: safePage };
 };
 
 export const gameService = {

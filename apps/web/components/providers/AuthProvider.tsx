@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import type { User } from "@checkmate/shared-types";
 import { onAuthStateChange } from "@/lib/firebase/auth";
 import { getMe } from "@/lib/api/auth";
+import { refreshSocketAuth } from "@/lib/socket/client";
 import { useAuthStore } from "@/store/auth.store";
 
 interface GetMeResponse {
@@ -27,9 +28,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    let lastAuthUid: string | null | undefined = undefined;
 
     const unsubscribe = onAuthStateChange(async (firebaseUser) => {
       if (!active) return;
+
+      const nextUid = firebaseUser?.uid ?? null;
+      if (lastAuthUid !== undefined && lastAuthUid !== nextUid) {
+        refreshSocketAuth();
+      }
+      lastAuthUid = nextUid;
 
       if (!firebaseUser) {
         clear();

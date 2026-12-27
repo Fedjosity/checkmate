@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from './useAuth';
-import { getSocket } from '../lib/socket/client';
+import { getSocket, refreshSocketAuth } from '../lib/socket/client';
 import { joinMatchmaking, leaveMatchmaking } from '../lib/api/matchmaking';
 import { createGuestSession } from '../lib/api/auth';
 import { useRouter } from 'next/navigation';
@@ -17,6 +17,29 @@ export interface MatchData {
   youAre: 'white' | 'black';
 }
 
+function readStoredGuestId(): string | undefined {
+  try {
+    const raw = localStorage.getItem('checkmate_guest');
+    if (!raw) return undefined;
+    const guestData = JSON.parse(raw) as { guestId?: string; expiresAt?: string };
+    if (guestData.guestId && (!guestData.expiresAt || new Date(guestData.expiresAt) > new Date())) {
+      return guestData.guestId;
+    }
+  } catch {
+    localStorage.removeItem('checkmate_guest');
+  }
+  return undefined;
+}
+
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object') {
+    const rec = err as { message?: string; response?: { data?: { error?: string } } };
+    if (rec.response?.data?.error) return rec.response.data.error;
+    if (rec.message) return rec.message;
+  }
+  return fallback;
+}
+
 export const useMatchmaking = () => {
   const { user } = useAuth();
   const router = useRouter();
@@ -26,14 +49,14 @@ export const useMatchmaking = () => {
 
   useEffect(() => {
     const socket = getSocket();
+    let redirectTimer: ReturnType<typeof setTimeout> | null = null;
 
     const onJoined = () => setState('searching');
     const onLeft = () => setState('idle');
     const onMatchFound = (data: MatchData) => {
       setState('match_found');
       setMatchData(data);
-      // Automatically redirect after 3 seconds
-      setTimeout(() => {
+      redirectTimer = setTimeout(() => {
         router.push(`/game/${data.gameId}`);
       }, 1500);
     };
@@ -48,6 +71,7 @@ export const useMatchmaking = () => {
     socket.on('matchmaking:timeout', onTimeout);
 
     return () => {
+      if (redirectTimer) clearTimeout(redirectTimer);
       socket.off('matchmaking:joined', onJoined);
       socket.off('matchmaking:left', onLeft);
       socket.off('matchmaking:match_found', onMatchFound);
@@ -61,57 +85,43 @@ export const useMatchmaking = () => {
     stakeAmountCrowns: number
   ) => {
     try {
-      setState('searching'); // optimistic
-      let guestId = undefined;
+      setState('searching');
+      let guestId: string | undefined;
 
       if (!user) {
         if (mode !== 'play_online') {
           throw new Error('You must be logged in to play this mode.');
         }
-        
-        // Check local storage for existing guest session
-        const existingGuest = localStorage.getItem('checkmate_guest');
-        if (existingGuest) {
-          const guestData = JSON.parse(existingGuest);
-          if (new Date(guestData.expiresAt) > new Date()) {
-            guestId = guestData.guestId;
-          }
-        }
 
+        guestId = readStoredGuestId();
         if (!guestId) {
           const newGuest = await createGuestSession();
           guestId = newGuest.guestId;
           localStorage.setItem('checkmate_guest', JSON.stringify(newGuest));
+          refreshSocketAuth();
         }
       }
 
       await joinMatchmaking({ mode, timeControlId, stakeAmountCrowns }, guestId);
-      
+
       const socket = getSocket();
-      socket.emit('matchmaking:join', { uid: guestId || user?.uid }); // Backend uses handshake uid or session, but we can pass it here too
-    } catch (error: any) {
+      socket.emit('matchmaking:join');
+    } catch (error: unknown) {
       setState('idle');
-      toast.error(error.message || error.response?.data?.error || 'Failed to join queue');
+      toast.error(getErrorMessage(error, 'Failed to join queue'));
     }
   }, [user]);
 
   const leaveQueue = useCallback(async () => {
     try {
-      let guestId = undefined;
-      if (!user) {
-        const existingGuest = localStorage.getItem('checkmate_guest');
-        if (existingGuest) {
-          guestId = JSON.parse(existingGuest).guestId;
-        }
-      }
-      
+      const guestId = !user ? readStoredGuestId() : undefined;
       await leaveMatchmaking(guestId);
-      
+
       const socket = getSocket();
-      socket.emit('matchmaking:leave', { uid: guestId || user?.uid });
+      socket.emit('matchmaking:leave');
       setState('idle');
-    } catch (error: any) {
-      toast.error(error.response?.data?.error || 'Failed to leave queue');
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Failed to leave queue'));
     }
   }, [user]);
 

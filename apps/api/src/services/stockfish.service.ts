@@ -1,16 +1,34 @@
 import { spawn, ChildProcess } from 'child_process';
 import { logger } from '../utils/logger';
+import { AppError } from '../utils/errors';
+
+const MAX_STOCKFISH_INSTANCES = 50;
+const INIT_TIMEOUT_MS = 10_000;
+const MOVE_TIMEOUT_MS = 30_000;
+const IDLE_TTL_MS = 15 * 60 * 1000; // 15 minutes idle reaper
 
 interface StockfishInstance {
   process: ChildProcess;
   gameId: string;
   depth: number;
-  resolve: ((move: string) => void) | null;
+  busy: boolean;
+  lastActivityAt: number;
 }
 
 const instances = new Map<string, StockfishInstance>();
 
-// Depth by difficulty level
+// Reap orphaned/idle Stockfish processes so abandoned bot games cannot exhaust capacity
+const idleReaper = setInterval(() => {
+  const cutoff = Date.now() - IDLE_TTL_MS;
+  instances.forEach((inst, gameId) => {
+    if (!inst.busy && inst.lastActivityAt < cutoff) {
+      logger.info('Reaping idle Stockfish instance', { gameId });
+      destroyInstance(gameId);
+    }
+  });
+}, 60_000);
+idleReaper.unref();
+
 const DIFFICULTY_DEPTH: Record<string, number> = {
   novice: 1,
   casual: 5,
@@ -19,7 +37,6 @@ const DIFFICULTY_DEPTH: Record<string, number> = {
   grandmaster: 20,
 };
 
-// Artificial delay ranges (ms) by difficulty to feel human
 const DIFFICULTY_DELAY: Record<string, [number, number]> = {
   novice: [800, 1200],
   casual: [600, 900],
@@ -33,11 +50,63 @@ function getRandomDelay(difficulty: string): number {
   return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
+function waitForToken(
+  proc: ChildProcess,
+  token: string,
+  timeoutMs: number,
+  label: string
+): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    let outputBuffer = '';
+
+    const cleanup = () => {
+      clearTimeout(timeout);
+      proc.stdout?.removeListener('data', onData);
+      proc.removeListener('exit', onExit);
+      proc.removeListener('error', onError);
+    };
+
+    const timeout = setTimeout(() => {
+      cleanup();
+      reject(new Error(`Stockfish ${label} timeout`));
+    }, timeoutMs);
+
+    const onExit = (code: number | null) => {
+      cleanup();
+      reject(new Error(`Stockfish exited prematurely during ${label} (code ${code})`));
+    };
+
+    const onError = (err: Error) => {
+      cleanup();
+      reject(err);
+    };
+
+    const onData = (data: Buffer) => {
+      outputBuffer += data.toString();
+      if (outputBuffer.includes(token)) {
+        cleanup();
+        resolve(outputBuffer);
+      }
+    };
+
+    proc.stdout?.on('data', onData);
+    proc.once('exit', onExit);
+    proc.once('error', onError);
+  });
+}
+
 export async function createInstance(gameId: string, difficulty: string): Promise<void> {
+  // Clean up any existing instance for this game to avoid orphaned processes
+  if (instances.has(gameId)) {
+    destroyInstance(gameId);
+  }
+
+  if (instances.size >= MAX_STOCKFISH_INSTANCES) {
+    throw new AppError('Bot capacity reached. Please try again shortly.', 503);
+  }
+
   const depth = DIFFICULTY_DEPTH[difficulty] ?? 5;
 
-  // Use the stockfish npm package JS/WASM build
-  // TODO: Switch to native stockfish binary for production (faster, lower memory)
   let stockfishPath: string;
   try {
     stockfishPath = process.env.STOCKFISH_PATH || require.resolve('stockfish/bin/stockfish-18-single.js');
@@ -57,42 +126,41 @@ export async function createInstance(gameId: string, difficulty: string): Promis
     process: proc,
     gameId,
     depth,
-    resolve: null,
+    busy: false,
+    lastActivityAt: Date.now(),
   };
 
   instances.set(gameId, instance);
+  proc.stderr?.resume(); // Prevent stderr buffer deadlock
+  proc.stdin?.on('error', (err) => {
+    logger.warn('Stockfish stdin error', { gameId, error: err.message });
+  });
+  proc.on('error', (err) => {
+    logger.error('Stockfish process error', { gameId, error: err.message });
+    if (instances.get(gameId) === instance) {
+      instances.delete(gameId);
+    }
+  });
+  proc.once('exit', () => {
+    if (instances.get(gameId) === instance) {
+      instances.delete(gameId);
+    }
+  });
 
-  // Wait for UCI initialization
-  await new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('Stockfish init timeout')), 10000);
-    let outputBuffer = '';
-
-    const onData = (data: Buffer) => {
-      outputBuffer += data.toString();
-      if (outputBuffer.includes('uciok')) {
-        clearTimeout(timeout);
-        proc.stdout?.removeListener('data', onData);
-        resolve();
-      }
-    };
-
-    proc.stdout?.on('data', onData);
+  try {
+    const uciReady = waitForToken(proc, 'uciok', INIT_TIMEOUT_MS, 'init');
     proc.stdin?.write('uci\n');
-  });
+    await uciReady;
 
-  // Send isready and wait for readyok
-  await new Promise<void>((resolve) => {
-    const onData = (data: Buffer) => {
-      if (data.toString().includes('readyok')) {
-        proc.stdout?.removeListener('data', onData);
-        resolve();
-      }
-    };
-    proc.stdout?.on('data', onData);
+    const readyOk = waitForToken(proc, 'readyok', INIT_TIMEOUT_MS, 'isready');
     proc.stdin?.write('isready\n');
-  });
+    await readyOk;
+  } catch (err) {
+    destroyInstance(gameId);
+    throw err;
+  }
 
-  logger.info(`Stockfish instance created for ${gameId}`, { difficulty, depth });
+  logger.info('Stockfish instance created', { gameId, difficulty, depth });
 }
 
 export async function getBestMove(gameId: string, fen: string): Promise<string> {
@@ -100,35 +168,35 @@ export async function getBestMove(gameId: string, fen: string): Promise<string> 
   if (!instance) {
     throw new Error(`No bot instance for game ${gameId}`);
   }
+  if (instance.busy) {
+    throw new Error(`Bot instance for game ${gameId} is already calculating`);
+  }
 
-  const difficulty = Object.keys(DIFFICULTY_DEPTH).find(
-    (k) => DIFFICULTY_DEPTH[k] === instance.depth
-  ) ?? 'casual';
+  const difficulty =
+    Object.keys(DIFFICULTY_DEPTH).find((k) => DIFFICULTY_DEPTH[k] === instance.depth) ?? 'casual';
 
-  const move = await new Promise<string>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('Stockfish move timeout')), 30000);
-    let outputBuffer = '';
-
-    const onData = (data: Buffer) => {
-      outputBuffer += data.toString();
-      const lines = outputBuffer.split('\n');
-      for (const line of lines) {
-        if (line.startsWith('bestmove')) {
-          clearTimeout(timeout);
-          instance.process.stdout?.removeListener('data', onData);
-          const parts = line.split(' ');
-          resolve(parts[1]); // e.g. 'e2e4'
-          return;
-        }
-      }
-    };
-
-    instance.process.stdout?.on('data', onData);
+  instance.busy = true;
+  instance.lastActivityAt = Date.now();
+  let move = '';
+  try {
+    const outputPromise = waitForToken(instance.process, 'bestmove', MOVE_TIMEOUT_MS, 'move');
     instance.process.stdin?.write(`position fen ${fen}\n`);
     instance.process.stdin?.write(`go depth ${instance.depth}\n`);
-  });
+    const output = await outputPromise;
 
-  // Add artificial delay to feel more human
+    const bestMoveLine = output
+      .split('\n')
+      .find((line) => line.startsWith('bestmove'));
+    const parts = bestMoveLine?.trim().split(/\s+/);
+    move = parts?.[1] ?? '';
+    if (!move || move === '(none)') {
+      throw new Error('Stockfish returned no legal move');
+    }
+  } finally {
+    instance.busy = false;
+    instance.lastActivityAt = Date.now();
+  }
+
   const delay = getRandomDelay(difficulty);
   await new Promise<void>((r) => setTimeout(r, delay));
 
@@ -142,12 +210,18 @@ export function destroyInstance(gameId: string): void {
   try {
     instance.process.stdin?.write('quit\n');
     instance.process.kill();
+    const forceKill = setTimeout(() => {
+      if (!instance.process.killed) {
+        instance.process.kill('SIGKILL');
+      }
+    }, 2000);
+    forceKill.unref();
   } catch {
     // Process may already be dead
   }
 
   instances.delete(gameId);
-  logger.info(`Stockfish instance destroyed for ${gameId}`);
+  logger.info('Stockfish instance destroyed', { gameId });
 }
 
 export function hasInstance(gameId: string): boolean {
@@ -155,9 +229,9 @@ export function hasInstance(gameId: string): boolean {
 }
 
 export function destroyAll(): void {
-  for (const gameId of Array.from(instances.keys())) {
+  instances.forEach((_val, gameId) => {
     destroyInstance(gameId);
-  }
+  });
 }
 
 export const stockfishService = {

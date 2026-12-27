@@ -9,6 +9,7 @@ export interface LiveGameState {
   fen: string;
   pgn: string;
   moves: string[];
+  moveTimesMs?: number[];
   mode: string;
   isBot: boolean;
   botDifficulty?: string;

@@ -5,7 +5,9 @@ export interface MoveResult {
   success: boolean;
   newState?: LiveGameState;
   error?: string;
+  duplicate?: boolean;
   sanMove?: string;
+  ply?: number;
   gameEnding?: {
     isOver: boolean;
     winner: 'white' | 'black' | 'draw';
@@ -120,8 +122,9 @@ export class PvpEngine {
     move: string;
     now?: number;
     clientTimestamp?: number;
+    expectedPly?: number;
   }): MoveResult {
-    const { state, uid, move } = params;
+    const { state, uid, move, expectedPly } = params;
     const now = params.now || Date.now();
 
     if (state.status !== 'active') {
@@ -133,6 +136,16 @@ export class PvpEngine {
 
     if (!isWhite && !isBlack) {
       return { success: false, error: 'User is not a player in this game' };
+    }
+
+    // Ignore duplicate or out-of-order moves when caller supplies expected ply
+    if (typeof expectedPly === 'number') {
+      if (expectedPly < state.moves.length) {
+        return { success: false, duplicate: true, error: 'Duplicate move' };
+      }
+      if (expectedPly > state.moves.length) {
+        return { success: false, error: 'Out-of-order move' };
+      }
     }
 
     const chess = new Chess();
@@ -152,19 +165,7 @@ export class PvpEngine {
       return { success: false, error: 'Not your turn' };
     }
 
-    // Try applying move
-    let moveObj;
-    try {
-      moveObj = chess.move(move, { strict: false });
-    } catch (e: any) {
-      return { success: false, error: e.message || 'Illegal move' };
-    }
-
-    if (!moveObj) {
-      return { success: false, error: 'Illegal move' };
-    }
-
-    // Calculate time elapsed
+    // Calculate time elapsed BEFORE adding increment so expired clocks cannot be saved by increment
     let elapsed = Math.max(0, now - state.lastMoveTimestamp);
 
     // Apply lag compensation if client provided timestamp
@@ -179,61 +180,73 @@ export class PvpEngine {
 
     if (!state.isUnlimited) {
       if (isWhite) {
-        whiteTime = Math.max(0, whiteTime - elapsed) + state.incrementMs;
+        const rawWhiteRemaining = whiteTime - elapsed;
+        if (rawWhiteRemaining <= 0) {
+          return {
+            success: false,
+            error: 'Time expired',
+            gameEnding: {
+              isOver: true,
+              winner: 'black',
+              reason: 'timeout',
+            },
+          };
+        }
+        whiteTime = rawWhiteRemaining + state.incrementMs;
       } else {
-        blackTime = Math.max(0, blackTime - elapsed) + state.incrementMs;
+        const rawBlackRemaining = blackTime - elapsed;
+        if (rawBlackRemaining <= 0) {
+          return {
+            success: false,
+            error: 'Time expired',
+            gameEnding: {
+              isOver: true,
+              winner: 'white',
+              reason: 'timeout',
+            },
+          };
+        }
+        blackTime = rawBlackRemaining + state.incrementMs;
       }
     }
 
-    // Check if player timed out on this move
-    if (!state.isUnlimited) {
-      if (isWhite && whiteTime <= 0) {
-        return {
-          success: false,
-          error: 'Time expired',
-          gameEnding: {
-            isOver: true,
-            winner: 'black',
-            reason: 'timeout',
-          },
-        };
-      }
-      if (isBlack && blackTime <= 0) {
-        return {
-          success: false,
-          error: 'Time expired',
-          gameEnding: {
-            isOver: true,
-            winner: 'white',
-            reason: 'timeout',
-          },
-        };
-      }
+    // Try applying move
+    let moveObj;
+    try {
+      moveObj = chess.move(move, { strict: false });
+    } catch (e: unknown) {
+      return { success: false, error: e instanceof Error ? e.message : 'Illegal move' };
+    }
+
+    if (!moveObj) {
+      return { success: false, error: 'Illegal move' };
     }
 
     const newFen = chess.fen();
     const newPgn = chess.pgn();
     const moves = [...state.moves, moveObj.san];
+    const moveTimesMs = [...(state.moveTimesMs ?? []), elapsed];
 
     const updatedState: LiveGameState = {
       ...state,
       fen: newFen,
       pgn: newPgn,
       moves,
+      moveTimesMs,
       whiteTimeRemainingMs: whiteTime,
       blackTimeRemainingMs: blackTime,
       lastMoveTimestamp: now,
       drawOfferBy: null, // Any move cancels existing draw offers
     };
 
-    // Check for game ending
+    // Check for game ending (handleGameOver is the sole transitioner to 'completed')
     const termination = PvpEngine.checkBoardTermination(chess);
     if (termination.isOver && termination.winner && termination.reason) {
-      updatedState.status = 'completed';
       return {
         success: true,
         newState: updatedState,
         sanMove: moveObj.san,
+        ply: moves.length,
         gameEnding: {
           isOver: true,
           winner: termination.winner,
@@ -246,6 +259,7 @@ export class PvpEngine {
       success: true,
       newState: updatedState,
       sanMove: moveObj.san,
+      ply: moves.length,
     };
   }
 }

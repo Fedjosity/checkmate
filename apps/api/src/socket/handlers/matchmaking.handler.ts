@@ -1,6 +1,7 @@
 import { Server, Socket } from 'socket.io';
 import { matchmakingService } from '../../services/matchmaking.service';
 import { gameService } from '../../services/game.service';
+import { redisService } from '../../services/redis.service';
 import { releaseEscrow } from '../../services/wallet.service';
 import { db } from '../../config/firebase.config';
 import { logger } from '../../utils/logger';
@@ -65,8 +66,8 @@ export function startMatchmakingLoop(io: Server) {
             mode: entry.mode,
           };
 
-          const game = await gameService.getGame(gameId);
-          const isEntryWhite = (game as any)?.whiteUid === entry.uid;
+          const liveState = await redisService.getGameState(gameId);
+          const isEntryWhite = liveState?.whiteUid === entry.uid;
 
           // Resolve player A data
           let aName = 'Player';
@@ -134,11 +135,21 @@ export function startMatchmakingLoop(io: Server) {
           });
           if (entry.stakeAmountCrowns > 0) {
             const releaseA = `release_${entry.escrowTxRef ?? `${entry.uid}_${entry.joinedAt.getTime()}`}`;
-            await releaseEscrow(entry.uid, entry.stakeAmountCrowns, releaseA).catch(() => {});
+            await releaseEscrow(entry.uid, entry.stakeAmountCrowns, releaseA).catch((relErr: unknown) =>
+              logger.error('Failed to release player A escrow after createGame error', {
+                uid: entry.uid,
+                error: relErr instanceof Error ? relErr.message : String(relErr),
+              })
+            );
           }
           if (opponent.stakeAmountCrowns > 0) {
             const releaseB = `release_${opponent.escrowTxRef ?? `${opponent.uid}_${opponent.joinedAt.getTime()}`}`;
-            await releaseEscrow(opponent.uid, opponent.stakeAmountCrowns, releaseB).catch(() => {});
+            await releaseEscrow(opponent.uid, opponent.stakeAmountCrowns, releaseB).catch((relErr: unknown) =>
+              logger.error('Failed to release player B escrow after createGame error', {
+                uid: opponent.uid,
+                error: relErr instanceof Error ? relErr.message : String(relErr),
+              })
+            );
           }
         }
       }
@@ -149,44 +160,58 @@ export function startMatchmakingLoop(io: Server) {
 }
 
 export function registerMatchmakingHandlers(socket: Socket) {
-  socket.on('matchmaking:join', (data) => {
-    // Prefer server-verified socket.data.uid; fall back to handshake/data only for unbound entries
-    const verifiedUid = socket.data?.uid as string | undefined;
-    const uid = verifiedUid ?? data?.uid ?? socket.handshake.query.uid ?? socket.handshake.auth?.uid;
-    if (typeof uid === 'string' && uid.length > 0) {
-      const entry = matchmakingService.getEntry(uid);
-      if (entry && (!entry.socketId || entry.socketId === socket.id || verifiedUid === entry.uid)) {
-        entry.socketId = socket.id;
-        socket.emit('matchmaking:joined', { success: true });
-      }
+  socket.on('matchmaking:join', () => {
+    const verifiedUid = socket.data?.uid as string | null | undefined;
+    if (!verifiedUid) {
+      socket.emit('error', { message: 'Authentication required' });
+      return;
+    }
+    const entry = matchmakingService.getEntry(verifiedUid);
+    if (entry && (!entry.socketId || entry.socketId === socket.id || verifiedUid === entry.uid)) {
+      entry.socketId = socket.id;
+      socket.emit('matchmaking:joined', { success: true });
     }
   });
 
   socket.on('matchmaking:leave', async () => {
-    const verifiedUid = socket.data?.uid as string | undefined;
-    const entries = matchmakingService.getAllEntries();
-    const entry = entries.find(
-      (e) => e.socketId === socket.id || (verifiedUid !== undefined && e.uid === verifiedUid)
-    );
-    if (entry && entry.status === 'waiting') {
-      matchmakingService.removeFromQueue(entry.uid);
-      if (entry.stakeAmountCrowns > 0) {
-        const releaseRef = `release_${entry.escrowTxRef ?? `${entry.uid}_${entry.joinedAt.getTime()}`}`;
-        await releaseEscrow(entry.uid, entry.stakeAmountCrowns, releaseRef);
+    try {
+      const verifiedUid = socket.data?.uid as string | undefined;
+      const entries = matchmakingService.getAllEntries();
+      const entry = entries.find(
+        (e) => e.socketId === socket.id || (verifiedUid !== undefined && e.uid === verifiedUid)
+      );
+      if (entry && entry.status === 'waiting') {
+        matchmakingService.removeFromQueue(entry.uid);
+        if (entry.stakeAmountCrowns > 0) {
+          const releaseRef = `release_${entry.escrowTxRef ?? `${entry.uid}_${entry.joinedAt.getTime()}`}`;
+          await releaseEscrow(entry.uid, entry.stakeAmountCrowns, releaseRef);
+        }
+        socket.emit('matchmaking:left');
       }
-      socket.emit('matchmaking:left');
+    } catch (err: unknown) {
+      logger.error('matchmaking:leave handler failed', {
+        socketId: socket.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   });
 
   socket.on('disconnect', async () => {
-    const entries = matchmakingService.getAllEntries();
-    const entry = entries.find((e) => e.socketId === socket.id);
-    if (entry && entry.status === 'waiting') {
-      matchmakingService.removeFromQueue(entry.uid);
-      if (entry.stakeAmountCrowns > 0) {
-        const releaseRef = `release_${entry.escrowTxRef ?? `${entry.uid}_${entry.joinedAt.getTime()}`}`;
-        await releaseEscrow(entry.uid, entry.stakeAmountCrowns, releaseRef);
+    try {
+      const entries = matchmakingService.getAllEntries();
+      const entry = entries.find((e) => e.socketId === socket.id);
+      if (entry && entry.status === 'waiting') {
+        matchmakingService.removeFromQueue(entry.uid);
+        if (entry.stakeAmountCrowns > 0) {
+          const releaseRef = `release_${entry.escrowTxRef ?? `${entry.uid}_${entry.joinedAt.getTime()}`}`;
+          await releaseEscrow(entry.uid, entry.stakeAmountCrowns, releaseRef);
+        }
       }
+    } catch (err: unknown) {
+      logger.error('matchmaking disconnect handler failed', {
+        socketId: socket.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   });
 }

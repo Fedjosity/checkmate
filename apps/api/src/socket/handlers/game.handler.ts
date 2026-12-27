@@ -1,4 +1,5 @@
 import { Server, Socket } from 'socket.io';
+import { z } from 'zod';
 import { db } from '../../config/firebase.config';
 import { payoutService } from '../../services/payout.service';
 import { stockfishService } from '../../services/stockfish.service';
@@ -6,124 +7,224 @@ import { redisService, LiveGameState } from '../../services/redis.service';
 import { PvpEngine } from '../../services/pvp.engine';
 import { logger } from '../../utils/logger';
 
-// Track active disconnect timers in memory
-const disconnectTimers = new Map<string, NodeJS.Timeout>();
-let clockInterval: NodeJS.Timeout | null = null;
-let ioInstance: Server | null = null;
+type TimeControlCategory = 'blitz' | 'rapid' | 'bullet' | 'classic';
 
+const VALID_TIME_CATEGORIES = new Set<TimeControlCategory>(['blitz', 'rapid', 'bullet', 'classic']);
+
+const SOCKET_RATE_LIMIT_MAX = 25;
+const SOCKET_RATE_LIMIT_WINDOW_MS = 5_000;
+
+const joinPayloadSchema = z.object({
+  gameId: z.string().min(1).max(128),
+});
+
+const movePayloadSchema = z.object({
+  gameId: z.string().min(1).max(128),
+  move: z.string().min(2).max(12),
+  clientTimestamp: z.number().finite().optional(),
+  ply: z.number().int().nonnegative().optional(),
+});
+
+const gameIdPayloadSchema = z.object({
+  gameId: z.string().min(1).max(128),
+});
+
+const drawRespondPayloadSchema = z.object({
+  gameId: z.string().min(1).max(128),
+  accept: z.boolean(),
+});
+
+// Track active disconnect timers keyed by `${gameId}:${uid}`
+const disconnectTimers = new Map<string, NodeJS.Timeout>();
+// Prevent duplicate concurrent game-over settlements
+const settlingGames = new Set<string>();
 // Track active game IDs currently in memory for clock ticks
 const activeGameIds = new Set<string>();
+
+let clockInterval: NodeJS.Timeout | null = null;
+let isClockTicking = false;
+let ioInstance: Server | null = null;
+
+function resolveTimeCategory(raw: string | undefined): TimeControlCategory {
+  if (raw && VALID_TIME_CATEGORIES.has(raw as TimeControlCategory)) {
+    return raw as TimeControlCategory;
+  }
+  return 'blitz';
+}
+
+function clearDisconnectTimer(gameId: string, uid: string): boolean {
+  const key = `${gameId}:${uid}`;
+  const existing = disconnectTimers.get(key);
+  if (!existing) return false;
+  clearTimeout(existing);
+  disconnectTimers.delete(key);
+  return true;
+}
+
+function clearAllDisconnectTimersForGame(gameId: string): void {
+  const prefix = `${gameId}:`;
+  disconnectTimers.forEach((timer, key) => {
+    if (key.startsWith(prefix)) {
+      clearTimeout(timer);
+      disconnectTimers.delete(key);
+    }
+  });
+}
+
+function createSocketRateLimiter() {
+  let windowStart = Date.now();
+  let count = 0;
+
+  return (): boolean => {
+    const now = Date.now();
+    if (now - windowStart > SOCKET_RATE_LIMIT_WINDOW_MS) {
+      windowStart = now;
+      count = 1;
+      return true;
+    }
+    count += 1;
+    return count <= SOCKET_RATE_LIMIT_MAX;
+  };
+}
 
 const startGameClock = (io: Server) => {
   if (clockInterval) return;
   ioInstance = io;
 
   clockInterval = setInterval(async () => {
-    const now = Date.now();
+    if (isClockTicking) return;
+    isClockTicking = true;
+    try {
+      const now = Date.now();
 
-    for (const gameId of Array.from(activeGameIds)) {
-      const state = await redisService.getGameState(gameId);
-      if (!state || state.status !== 'active') {
-        activeGameIds.delete(gameId);
-        continue;
+      for (const gameId of Array.from(activeGameIds)) {
+        try {
+          const state = await redisService.getGameState(gameId);
+          if (!state || state.status !== 'active') {
+            activeGameIds.delete(gameId);
+            continue;
+          }
+
+          if (state.isUnlimited) continue;
+
+          const clock = PvpEngine.calculateClock(state, now);
+
+          // Sync clocks roughly every second
+          if (now % 1000 < 120) {
+            io.to(`game_${gameId}`).emit('game:clock_sync', {
+              whiteTimeRemainingMs: clock.whiteTimeRemainingMs,
+              blackTimeRemainingMs: clock.blackTimeRemainingMs,
+            });
+          }
+
+          // Check timeout
+          if (clock.isTimedOut && clock.timeoutWinner) {
+            activeGameIds.delete(gameId);
+            await handleGameOver(gameId, clock.timeoutWinner, 'timeout');
+          }
+        } catch (tickErr: unknown) {
+          logger.error('Error processing game clock tick', {
+            gameId,
+            error: tickErr instanceof Error ? tickErr.message : String(tickErr),
+          });
+        }
       }
-
-      if (state.isUnlimited) continue;
-
-      const clock = PvpEngine.calculateClock(state, now);
-
-      // Sync clocks every second
-      if (now % 1000 < 120) {
-        io.to(`game_${gameId}`).emit('game:clock_sync', {
-          whiteTimeRemainingMs: clock.whiteTimeRemainingMs,
-          blackTimeRemainingMs: clock.blackTimeRemainingMs,
-        });
-      }
-
-      // Check timeout
-      if (clock.isTimedOut && clock.timeoutWinner) {
-        activeGameIds.delete(gameId);
-        await handleGameOver(gameId, clock.timeoutWinner, 'timeout');
-      }
+    } finally {
+      isClockTicking = false;
     }
   }, 100);
 };
 
-export const handleGameOver = async (gameId: string, result: 'white' | 'black' | 'draw', reason: string) => {
-  activeGameIds.delete(gameId);
-
-  // Clear any abandonment disconnect timers
-  if (disconnectTimers.has(gameId)) {
-    clearTimeout(disconnectTimers.get(gameId)!);
-    disconnectTimers.delete(gameId);
+export const handleGameOver = async (
+  gameId: string,
+  result: 'white' | 'black' | 'draw',
+  reason: string
+): Promise<void> => {
+  if (settlingGames.has(gameId)) {
+    return;
   }
+  settlingGames.add(gameId);
 
-  const state = await redisService.getGameState(gameId);
-  if (!state) return;
+  try {
+    activeGameIds.delete(gameId);
+    clearAllDisconnectTimersForGame(gameId);
 
-  state.status = 'completed';
-  await redisService.saveGameState(gameId, state);
+    const state = await redisService.getGameState(gameId);
+    if (!state || state.status === 'completed') return;
 
-  // Destroy bot if active
-  if (state.isBot) {
-    stockfishService.destroyInstance(gameId);
-  }
+    state.status = 'completed';
+    await redisService.saveGameState(gameId, state);
 
-  logger.info(`Game over: ${gameId}`, { result, reason });
+    // Destroy bot if active
+    if (state.isBot) {
+      stockfishService.destroyInstance(gameId);
+    }
 
-  // Update Firestore once at the end
-  await db.collection('games').doc(gameId).update({
-    status: 'completed',
-    result,
-    resultReason: reason,
-    fen: state.fen,
-    pgn: state.pgn,
-    moves: state.moves,
-    whiteTimeRemainingMs: state.whiteTimeRemainingMs,
-    blackTimeRemainingMs: state.blackTimeRemainingMs,
-    completedAt: new Date().toISOString(),
-  });
+    logger.info('Game over', { gameId, result, reason });
 
-  // Process payouts & ELO ratings if it was a real PvP game
-  if (!state.isBot) {
-    try {
-      if (result === 'draw') {
-        await payoutService.processDraw({
+    // Update Firestore once at the end (includes moveTimesMs for fair-play review)
+    await db.collection('games').doc(gameId).update({
+      status: 'completed',
+      result,
+      resultReason: reason,
+      fen: state.fen,
+      pgn: state.pgn,
+      moves: state.moves,
+      moveTimesMs: state.moveTimesMs ?? [],
+      whiteTimeRemainingMs: state.whiteTimeRemainingMs,
+      blackTimeRemainingMs: state.blackTimeRemainingMs,
+      completedAt: new Date().toISOString(),
+    });
+
+    // Process payouts & ELO ratings if it was a real PvP game
+    if (!state.isBot) {
+      const timeControl = resolveTimeCategory(state.timeControlCategory);
+      try {
+        if (result === 'draw') {
+          await payoutService.processDraw({
+            gameId,
+            whiteUid: state.whiteUid,
+            blackUid: state.blackUid,
+            timeControl,
+            stakeAmountCrowns: state.stakeAmountCrowns,
+            resultReason: reason,
+          });
+        } else {
+          const winnerUid = result === 'white' ? state.whiteUid : state.blackUid;
+          const loserUid = result === 'white' ? state.blackUid : state.whiteUid;
+          await payoutService.processWin({
+            gameId,
+            winnerUid,
+            loserUid,
+            timeControl,
+            stakeAmountCrowns: state.stakeAmountCrowns,
+            resultReason: reason,
+          });
+        }
+      } catch (err: unknown) {
+        logger.error('Failed to process PvP payout/ELO on game over', {
           gameId,
-          whiteUid: state.whiteUid,
-          blackUid: state.blackUid,
-          timeControl: (state.timeControlCategory as any) || 'blitz',
-          stakeAmountCrowns: state.stakeAmountCrowns,
-        });
-      } else {
-        const winnerUid = result === 'white' ? state.whiteUid : state.blackUid;
-        const loserUid = result === 'white' ? state.blackUid : state.whiteUid;
-        await payoutService.processWin({
-          gameId,
-          winnerUid,
-          loserUid,
-          timeControl: (state.timeControlCategory as any) || 'blitz',
-          stakeAmountCrowns: state.stakeAmountCrowns,
+          error: err instanceof Error ? err.message : String(err),
         });
       }
-    } catch (err: any) {
-      logger.error('Failed to process PvP payout/ELO on game over', { gameId, error: err.message });
     }
-  }
 
-  // Emit game over to room
-  if (ioInstance) {
-    ioInstance.to(`game_${gameId}`).emit('game:over', {
-      result,
-      reason,
-      payout: state.stakeAmountCrowns > 0 ? state.stakeAmountCrowns * 2 : 0,
-    });
-  }
+    // Emit game over to room
+    if (ioInstance) {
+      ioInstance.to(`game_${gameId}`).emit('game:over', {
+        result,
+        reason,
+        payout: state.stakeAmountCrowns > 0 ? state.stakeAmountCrowns * 2 : 0,
+      });
+    }
 
-  // Clean up Redis after a short buffer
-  setTimeout(() => {
-    redisService.deleteGameState(gameId).catch(() => {});
-  }, 10000);
+    // Clean up Redis after a short buffer
+    setTimeout(() => {
+      redisService.deleteGameState(gameId).catch(() => {});
+    }, 10_000);
+  } finally {
+    settlingGames.delete(gameId);
+  }
 };
 
 const triggerBotMove = async (gameId: string) => {
@@ -142,7 +243,7 @@ const triggerBotMove = async (gameId: string) => {
     });
 
     if (!moveResult.success || !moveResult.newState) {
-      logger.error(`Bot attempted invalid move: ${bestMove}`, { error: moveResult.error });
+      logger.error('Bot attempted invalid move', { gameId, bestMove, error: moveResult.error });
       return;
     }
 
@@ -150,7 +251,8 @@ const triggerBotMove = async (gameId: string) => {
 
     if (ioInstance) {
       ioInstance.to(`game_${gameId}`).emit('game:move', {
-        move: bestMove,
+        move: moveResult.sanMove || bestMove,
+        ply: moveResult.ply,
         fen: moveResult.newState.fen,
         pgn: moveResult.newState.pgn,
         whiteTimeRemainingMs: moveResult.newState.whiteTimeRemainingMs,
@@ -161,242 +263,435 @@ const triggerBotMove = async (gameId: string) => {
     if (moveResult.gameEnding?.isOver && moveResult.gameEnding.winner && moveResult.gameEnding.reason) {
       await handleGameOver(gameId, moveResult.gameEnding.winner, moveResult.gameEnding.reason);
     }
-  } catch (error) {
-    logger.error('Bot move failed', { error });
+  } catch (error: unknown) {
+    logger.error('Bot move failed', {
+      gameId,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 };
 
 export const registerGameHandlers = (io: Server, socket: Socket) => {
   startGameClock(io);
+  const checkRateLimit = createSocketRateLimiter();
 
-  socket.on('game:join', async (data: { gameId: string; uid: string }) => {
-    const { gameId, uid } = data;
-
-    let state = await redisService.getGameState(gameId);
-
-    // Fallback: If not in Redis, reconstruct from Firestore
-    if (!state) {
-      const doc = await db.collection('games').doc(gameId).get();
-      if (!doc.exists) {
-        socket.emit('error', { message: 'Game not found' });
-        return;
-      }
-      const gData = doc.data()!;
-      if (gData.status === 'completed') {
-        socket.emit('game:over', { reason: 'Already completed' });
+  socket.on('game:join', async (rawPayload: unknown) => {
+    try {
+      if (!checkRateLimit()) {
+        socket.emit('error', { message: 'Rate limit exceeded' });
         return;
       }
 
-      // Check again if another concurrent join created state while awaiting Firestore
-      const existing = await redisService.getGameState(gameId);
-      if (existing) {
-        state = existing;
-      } else {
-        state = {
-          id: gameId,
-          whiteUid: gData.whiteUid,
-          blackUid: gData.blackUid,
-          fen: gData.fen,
-          pgn: gData.pgn || '',
-          moves: gData.moves || [],
-          mode: gData.mode || 'pvp',
-          isBot: gData.isBot ?? false,
-          botDifficulty: gData.botDifficulty,
-          timeControlId: gData.timeControlId || 'standard',
-          timeControlCategory: gData.timeControlCategory || 'blitz',
-          baseTimeMs: gData.baseTimeMs || 0,
-          incrementMs: gData.incrementMs || 0,
-          isUnlimited: gData.isUnlimited ?? false,
-          stakeAmountCrowns: gData.stakeAmountCrowns || 0,
-          whiteTimeRemainingMs: gData.whiteTimeRemainingMs || 0,
-          blackTimeRemainingMs: gData.blackTimeRemainingMs || 0,
-          lastMoveTimestamp: Date.now(),
-          status: gData.status as 'waiting' | 'active',
-          whiteConnected: false,
-          blackConnected: false,
-          drawOfferBy: null,
-          createdAt: Date.now(),
-        };
-        await redisService.saveGameState(gameId, state);
+      const parsed = joinPayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        socket.emit('error', { message: 'Invalid join payload' });
+        return;
       }
-    }
+      const { gameId } = parsed.data;
+      const uid = socket.data.uid as string | null;
 
-    const isParticipant = uid === state.whiteUid || uid === state.blackUid;
-    const isDemo = state.mode === 'demo' || (state as any).isDemo;
+      let state = await redisService.getGameState(gameId);
 
-    if (!isParticipant && !isDemo) {
-      socket.emit('error', { message: 'Not a participant' });
-      return;
-    }
-
-    socket.join(`game_${gameId}`);
-    (socket as any).gameId = gameId;
-    (socket as any).uid = uid;
-
-    if (!isParticipant && isDemo) {
-      // Spectator joined demo game
-      socket.emit('game:start', { fen: state.fen });
-      return;
-    }
-
-    // Reload latest state in case of concurrent updates before setting connection flag
-    const freshState = (await redisService.getGameState(gameId)) || state;
-    if (state.whiteConnected) freshState.whiteConnected = true;
-    if (state.blackConnected) freshState.blackConnected = true;
-    if (uid === freshState.whiteUid) freshState.whiteConnected = true;
-    if (uid === freshState.blackUid) freshState.blackConnected = true;
-    state = freshState;
-
-    // Immediately persist connection flags to Redis so concurrent joins see each other
-    await redisService.saveGameState(gameId, state);
-
-    // If opponent was disconnected and had a timer, cancel abandonment forfeit
-    if (disconnectTimers.has(gameId)) {
-      clearTimeout(disconnectTimers.get(gameId)!);
-      disconnectTimers.delete(gameId);
-      io.to(`game_${gameId}`).emit('game:opponent_reconnected');
-    }
-
-    // Start game if waiting and both ready or bot
-    if (state.status === 'waiting') {
-      if (state.isBot || (state.whiteConnected && state.blackConnected)) {
-        state.status = 'active';
-        state.lastMoveTimestamp = Date.now();
-        await redisService.saveGameState(gameId, state);
-        activeGameIds.add(gameId);
-
-        await db.collection('games').doc(gameId).update({ status: 'active' });
-        io.to(`game_${gameId}`).emit('game:start', { fen: state.fen });
-
-        if (state.isBot && state.whiteUid === 'bot') {
-          triggerBotMove(gameId);
+      // Fallback: If not in Redis, reconstruct from Firestore (verify participant before persisting)
+      if (!state) {
+        const doc = await db.collection('games').doc(gameId).get();
+        if (!doc.exists) {
+          socket.emit('error', { message: 'Game not found' });
+          return;
         }
-      } else {
-        // One player connected so far; show waiting for opponent
-        socket.emit('game:waiting');
+        const gData = doc.data()!;
+        const isDocParticipant = Boolean(
+          uid && (uid === gData.whiteUid || uid === gData.blackUid)
+        );
+        const isDocDemo = gData.mode === 'demo';
+        if (!isDocParticipant && !isDocDemo) {
+          socket.emit('error', { message: 'Not a participant' });
+          return;
+        }
+
+        if (gData.status === 'completed') {
+          socket.emit('game:over', {
+            result: gData.result ?? 'draw',
+            reason: gData.resultReason ?? 'Already completed',
+          });
+          return;
+        }
+
+        // Check again if another concurrent join created state while awaiting Firestore
+        const existing = await redisService.getGameState(gameId);
+        if (existing) {
+          state = existing;
+        } else {
+          state = {
+            id: gameId,
+            whiteUid: gData.whiteUid,
+            blackUid: gData.blackUid,
+            fen: gData.fen,
+            pgn: gData.pgn || '',
+            moves: gData.moves || [],
+            moveTimesMs: gData.moveTimesMs || [],
+            mode: gData.mode || 'pvp',
+            isBot: gData.isBot ?? false,
+            botDifficulty: gData.botDifficulty,
+            timeControlId: gData.timeControlId || 'standard',
+            timeControlCategory: gData.timeControlCategory || 'blitz',
+            baseTimeMs: gData.baseTimeMs || 0,
+            incrementMs: gData.incrementMs || 0,
+            isUnlimited: gData.isUnlimited ?? false,
+            stakeAmountCrowns: gData.stakeAmountCrowns || 0,
+            whiteTimeRemainingMs: gData.whiteTimeRemainingMs || 0,
+            blackTimeRemainingMs: gData.blackTimeRemainingMs || 0,
+            lastMoveTimestamp: Date.now(),
+            status: gData.status as 'waiting' | 'active',
+            whiteConnected: false,
+            blackConnected: false,
+            drawOfferBy: null,
+            createdAt: Date.now(),
+          };
+          await redisService.saveGameState(gameId, state);
+        }
       }
-    } else if (state.status === 'active') {
-      activeGameIds.add(gameId);
+
+      const isParticipant = Boolean(uid && (uid === state.whiteUid || uid === state.blackUid));
+      const isDemo = state.mode === 'demo';
+
+      if (!isParticipant && !isDemo) {
+        socket.emit('error', { message: 'Not a participant' });
+        return;
+      }
+
+      // Leave previous game room if switching games on the same socket
+      const previousGameId = socket.data.gameId as string | undefined;
+      if (previousGameId && previousGameId !== gameId) {
+        socket.leave(`game_${previousGameId}`);
+      }
+
+      socket.join(`game_${gameId}`);
+      socket.data.gameId = gameId;
+
+      if (!isParticipant && isDemo) {
+        socket.emit('game:start', {
+          fen: state.fen,
+          pgn: state.pgn,
+          moves: state.moves,
+        });
+        return;
+      }
+
+      const verifiedUid = uid!;
+
+      // Reload latest state in case of concurrent updates before setting connection flag
+      const freshState = (await redisService.getGameState(gameId)) || state;
+      if (state.whiteConnected) freshState.whiteConnected = true;
+      if (state.blackConnected) freshState.blackConnected = true;
+      if (verifiedUid === freshState.whiteUid) freshState.whiteConnected = true;
+      if (verifiedUid === freshState.blackUid) freshState.blackConnected = true;
+      state = freshState;
+
       await redisService.saveGameState(gameId, state);
 
-      // Send immediate state sync on reconnect
-      socket.emit('game:start', { fen: state.fen });
-      socket.emit('game:clock_sync', {
-        whiteTimeRemainingMs: state.whiteTimeRemainingMs,
-        blackTimeRemainingMs: state.blackTimeRemainingMs,
-      });
+      // Cancel ONLY this player's abandonment timer if they were disconnected
+      if (clearDisconnectTimer(gameId, verifiedUid)) {
+        io.to(`game_${gameId}`).emit('game:opponent_reconnected');
+      }
 
-      if (state.isBot) {
-        if (!stockfishService.hasInstance(gameId)) {
-          await stockfishService.createInstance(gameId, state.botDifficulty || 'casual');
+      // Start game if waiting and both ready or bot
+      if (state.status === 'waiting') {
+        if (state.isBot || (state.whiteConnected && state.blackConnected)) {
+          state.status = 'active';
+          state.lastMoveTimestamp = Date.now();
+          await redisService.saveGameState(gameId, state);
+          activeGameIds.add(gameId);
+
+          await db.collection('games').doc(gameId).update({ status: 'active' });
+          io.to(`game_${gameId}`).emit('game:start', {
+            fen: state.fen,
+            pgn: state.pgn,
+            moves: state.moves,
+            whiteTimeRemainingMs: state.whiteTimeRemainingMs,
+            blackTimeRemainingMs: state.blackTimeRemainingMs,
+            drawOfferBy: state.drawOfferBy ?? null,
+          });
+
+          if (state.isBot && state.whiteUid === 'bot') {
+            triggerBotMove(gameId);
+          }
+        } else {
+          socket.emit('game:waiting');
+        }
+      } else if (state.status === 'active') {
+        activeGameIds.add(gameId);
+        await redisService.saveGameState(gameId, state);
+
+        const liveClock = PvpEngine.calculateClock(state);
+
+        // Send full current state on reconnect
+        socket.emit('game:start', {
+          fen: state.fen,
+          pgn: state.pgn,
+          moves: state.moves,
+          whiteTimeRemainingMs: liveClock.whiteTimeRemainingMs,
+          blackTimeRemainingMs: liveClock.blackTimeRemainingMs,
+          drawOfferBy: state.drawOfferBy ?? null,
+        });
+        socket.emit('game:clock_sync', {
+          whiteTimeRemainingMs: liveClock.whiteTimeRemainingMs,
+          blackTimeRemainingMs: liveClock.blackTimeRemainingMs,
+        });
+
+        if (state.isBot) {
+          if (!stockfishService.hasInstance(gameId)) {
+            await stockfishService.createInstance(gameId, state.botDifficulty || 'casual');
+          }
+          if (state.moves.length === 0 && state.whiteUid === 'bot') {
+            triggerBotMove(gameId);
+          }
         }
       }
+    } catch (err: unknown) {
+      logger.error('game:join handler failed', {
+        socketId: socket.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      socket.emit('error', { message: 'Failed to join game' });
     }
   });
 
-  socket.on('game:move', async (data: { gameId: string; uid: string; move: string; clientTimestamp?: number }) => {
-    const { gameId, uid, move, clientTimestamp } = data;
-    const state = await redisService.getGameState(gameId);
-    if (!state || state.status !== 'active') return;
-
-    const moveResult = PvpEngine.applyMove({
-      state,
-      uid,
-      move,
-      clientTimestamp,
-    });
-
-    if (!moveResult.success || !moveResult.newState) {
-      socket.emit('game:move_error', { error: moveResult.error || 'Invalid move' });
-      return;
-    }
-
-    await redisService.saveGameState(gameId, moveResult.newState);
-
-    io.to(`game_${gameId}`).emit('game:move', {
-      move: moveResult.sanMove || move,
-      fen: moveResult.newState.fen,
-      pgn: moveResult.newState.pgn,
-      whiteTimeRemainingMs: moveResult.newState.whiteTimeRemainingMs,
-      blackTimeRemainingMs: moveResult.newState.blackTimeRemainingMs,
-    });
-
-    if (moveResult.gameEnding?.isOver && moveResult.gameEnding.winner && moveResult.gameEnding.reason) {
-      await handleGameOver(gameId, moveResult.gameEnding.winner, moveResult.gameEnding.reason);
-      return;
-    }
-
-    if (moveResult.newState.isBot) {
-      triggerBotMove(gameId);
-    }
-  });
-
-  socket.on('game:resign', async (data: { gameId: string; uid: string }) => {
-    const { gameId, uid } = data;
-    const state = await redisService.getGameState(gameId);
-    if (!state || state.status !== 'active') return;
-
-    const winner = uid === state.whiteUid ? 'black' : 'white';
-    await handleGameOver(gameId, winner, 'resignation');
-  });
-
-  socket.on('game:draw_offer', async (data: { gameId: string; uid: string }) => {
-    const { gameId, uid } = data;
-    const state = await redisService.getGameState(gameId);
-    if (!state || state.status !== 'active' || state.isBot) return;
-
-    state.drawOfferBy = uid === state.whiteUid ? 'white' : 'black';
-    await redisService.saveGameState(gameId, state);
-
-    socket.to(`game_${gameId}`).emit('game:draw_offered');
-  });
-
-  socket.on('game:draw_respond', async (data: { gameId: string; uid: string; accept: boolean }) => {
-    const { gameId, uid, accept } = data;
-    const state = await redisService.getGameState(gameId);
-    if (!state || state.status !== 'active') return;
-
-    const responder = uid === state.whiteUid ? 'white' : 'black';
-    if (state.drawOfferBy && state.drawOfferBy !== responder) {
-      if (accept) {
-        await handleGameOver(gameId, 'draw', 'agreed');
-      } else {
-        state.drawOfferBy = null;
-        await redisService.saveGameState(gameId, state);
-        socket.to(`game_${gameId}`).emit('game:draw_declined');
+  socket.on('game:move', async (rawPayload: unknown) => {
+    try {
+      if (!checkRateLimit()) {
+        socket.emit('game:move_error', { error: 'Too many moves. Slow down.' });
+        return;
       }
+
+      const uid = socket.data.uid as string | null;
+      if (!uid) {
+        socket.emit('game:move_error', { error: 'Authentication required' });
+        return;
+      }
+
+      const parsed = movePayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        socket.emit('game:move_error', { error: 'Invalid move payload' });
+        return;
+      }
+      const { gameId, move, clientTimestamp, ply } = parsed.data;
+
+      if (settlingGames.has(gameId)) {
+        return;
+      }
+
+      const state = await redisService.getGameState(gameId);
+      if (!state || state.status !== 'active') return;
+
+      const moveResult = PvpEngine.applyMove({
+        state,
+        uid,
+        move,
+        clientTimestamp,
+        expectedPly: ply,
+      });
+
+      if (moveResult.duplicate) {
+        // Silently ignore duplicate move retries per game-integrity contract
+        return;
+      }
+
+      if (!moveResult.success || !moveResult.newState) {
+        // If the player's clock expired on this move, settle timeout immediately
+        if (moveResult.gameEnding?.isOver && moveResult.gameEnding.winner && moveResult.gameEnding.reason) {
+          await handleGameOver(gameId, moveResult.gameEnding.winner, moveResult.gameEnding.reason);
+          return;
+        }
+        socket.emit('game:move_error', { error: moveResult.error || 'Invalid move' });
+        return;
+      }
+
+      // Active move proves player is connected; clear any lingering abandonment timer
+      if (clearDisconnectTimer(gameId, uid)) {
+        io.to(`game_${gameId}`).emit('game:opponent_reconnected');
+      }
+      if (uid === moveResult.newState.whiteUid) moveResult.newState.whiteConnected = true;
+      if (uid === moveResult.newState.blackUid) moveResult.newState.blackConnected = true;
+
+      await redisService.saveGameState(gameId, moveResult.newState);
+
+      io.to(`game_${gameId}`).emit('game:move', {
+        move: moveResult.sanMove || move,
+        ply: moveResult.ply,
+        fen: moveResult.newState.fen,
+        pgn: moveResult.newState.pgn,
+        whiteTimeRemainingMs: moveResult.newState.whiteTimeRemainingMs,
+        blackTimeRemainingMs: moveResult.newState.blackTimeRemainingMs,
+      });
+
+      if (moveResult.gameEnding?.isOver && moveResult.gameEnding.winner && moveResult.gameEnding.reason) {
+        await handleGameOver(gameId, moveResult.gameEnding.winner, moveResult.gameEnding.reason);
+        return;
+      }
+
+      if (moveResult.newState.isBot) {
+        triggerBotMove(gameId);
+      }
+    } catch (err: unknown) {
+      logger.error('game:move handler failed', {
+        socketId: socket.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      socket.emit('game:move_error', { error: 'Failed to process move' });
+    }
+  });
+
+  socket.on('game:resign', async (rawPayload: unknown) => {
+    try {
+      if (!checkRateLimit()) return;
+      const uid = socket.data.uid as string | null;
+      if (!uid) return;
+
+      const parsed = gameIdPayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return;
+      const { gameId } = parsed.data;
+
+      const state = await redisService.getGameState(gameId);
+      if (!state || state.status !== 'active') return;
+
+      if (uid !== state.whiteUid && uid !== state.blackUid) {
+        socket.emit('error', { message: 'Not a participant' });
+        return;
+      }
+
+      const winner = uid === state.whiteUid ? 'black' : 'white';
+      await handleGameOver(gameId, winner, 'resignation');
+    } catch (err: unknown) {
+      logger.error('game:resign handler failed', {
+        socketId: socket.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  socket.on('game:draw_offer', async (rawPayload: unknown) => {
+    try {
+      if (!checkRateLimit()) return;
+      const uid = socket.data.uid as string | null;
+      if (!uid) return;
+
+      const parsed = gameIdPayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return;
+      const { gameId } = parsed.data;
+
+      const state = await redisService.getGameState(gameId);
+      if (!state || state.status !== 'active' || state.isBot) return;
+
+      if (uid !== state.whiteUid && uid !== state.blackUid) {
+        socket.emit('error', { message: 'Not a participant' });
+        return;
+      }
+
+      state.drawOfferBy = uid === state.whiteUid ? 'white' : 'black';
+      await redisService.saveGameState(gameId, state);
+
+      socket.to(`game_${gameId}`).emit('game:draw_offered');
+    } catch (err: unknown) {
+      logger.error('game:draw_offer handler failed', {
+        socketId: socket.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  socket.on('game:draw_respond', async (rawPayload: unknown) => {
+    try {
+      if (!checkRateLimit()) return;
+      const uid = socket.data.uid as string | null;
+      if (!uid) return;
+
+      const parsed = drawRespondPayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return;
+      const { gameId, accept } = parsed.data;
+
+      const state = await redisService.getGameState(gameId);
+      if (!state || state.status !== 'active') return;
+
+      if (uid !== state.whiteUid && uid !== state.blackUid) {
+        socket.emit('error', { message: 'Not a participant' });
+        return;
+      }
+
+      const responder = uid === state.whiteUid ? 'white' : 'black';
+      if (state.drawOfferBy && state.drawOfferBy !== responder) {
+        if (accept) {
+          await handleGameOver(gameId, 'draw', 'agreed');
+        } else {
+          state.drawOfferBy = null;
+          await redisService.saveGameState(gameId, state);
+          socket.to(`game_${gameId}`).emit('game:draw_declined');
+        }
+      }
+    } catch (err: unknown) {
+      logger.error('game:draw_respond handler failed', {
+        socketId: socket.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   });
 
   socket.on('disconnect', async () => {
-    const gameId = (socket as any).gameId;
-    const uid = (socket as any).uid;
-    if (!gameId || !uid) return;
+    try {
+      const gameId = socket.data.gameId as string | undefined;
+      const uid = socket.data.uid as string | null;
+      if (!gameId || !uid) return;
 
-    const state = await redisService.getGameState(gameId);
-    if (!state || state.status !== 'active') return;
+      // Multi-tab / rapid-reconnect check: do not mark disconnected if another socket for uid is still in the room
+      const roomSockets = await io.in(`game_${gameId}`).fetchSockets();
+      const hasOtherActiveSocket = roomSockets.some(
+        (s) => s.id !== socket.id && s.data?.uid === uid
+      );
+      if (hasOtherActiveSocket) return;
 
-    if (uid === state.whiteUid) state.whiteConnected = false;
-    if (uid === state.blackUid) state.blackConnected = false;
-    await redisService.saveGameState(gameId, state);
+      const state = await redisService.getGameState(gameId);
+      if (!state || state.status !== 'active') return;
+      if (uid !== state.whiteUid && uid !== state.blackUid) return;
 
-    socket.to(`game_${gameId}`).emit('game:opponent_disconnected');
+      if (uid === state.whiteUid) state.whiteConnected = false;
+      if (uid === state.blackUid) state.blackConnected = false;
+      await redisService.saveGameState(gameId, state);
 
-    // Start Chess.com-style abandonment timer based on time control category
-    const timeoutMs = PvpEngine.getAbandonmentTimeoutMs(state.timeControlCategory);
+      socket.to(`game_${gameId}`).emit('game:opponent_disconnected');
 
-    if (disconnectTimers.has(gameId)) {
-      clearTimeout(disconnectTimers.get(gameId)!);
+      // Start Chess.com-style abandonment timer keyed per player
+      const timeoutMs = PvpEngine.getAbandonmentTimeoutMs(state.timeControlCategory);
+      clearDisconnectTimer(gameId, uid);
+
+      const timerKey = `${gameId}:${uid}`;
+      const timer = setTimeout(async () => {
+        disconnectTimers.delete(timerKey);
+        try {
+          const currentState = await redisService.getGameState(gameId);
+          if (currentState && currentState.status === 'active') {
+            const stillDisconnected =
+              (uid === currentState.whiteUid && !currentState.whiteConnected) ||
+              (uid === currentState.blackUid && !currentState.blackConnected);
+            if (stillDisconnected) {
+              const winner = uid === currentState.whiteUid ? 'black' : 'white';
+              await handleGameOver(gameId, winner, 'abandoned');
+            }
+          }
+        } catch (timerErr: unknown) {
+          logger.error('Abandonment timeout handler failed', {
+            gameId,
+            uid,
+            error: timerErr instanceof Error ? timerErr.message : String(timerErr),
+          });
+        }
+      }, timeoutMs);
+
+      disconnectTimers.set(timerKey, timer);
+    } catch (err: unknown) {
+      logger.error('game disconnect handler failed', {
+        socketId: socket.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
-
-    const timer = setTimeout(async () => {
-      const currentState = await redisService.getGameState(gameId);
-      if (currentState && currentState.status === 'active') {
-        const winner = uid === currentState.whiteUid ? 'black' : 'white';
-        await handleGameOver(gameId, winner, 'abandoned');
-      }
-    }, timeoutMs);
-
-    disconnectTimers.set(gameId, timer);
   });
 };

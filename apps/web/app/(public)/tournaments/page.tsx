@@ -2,365 +2,537 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Tournament, TournamentMatch } from "@checkmate/shared-types";
+import AddIcon from "@mui/icons-material/Add";
+import CheckIcon from "@mui/icons-material/Check";
+import AccountTreeOutlinedIcon from "@mui/icons-material/AccountTreeOutlined";
+import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import type { Tournament, TournamentStatus } from "@checkmate/shared-types";
 import { GameRail } from "@/components/landing/GameRail";
 import { CreateTournamentModal } from "@/components/tournaments/CreateTournamentModal";
-import { TournamentBracketIcon, CheckMateCrownIcon } from "@/components/icons/CheckMateIcons";
+import {
+  KnockoutBracketView,
+  TournamentFundingBadge,
+  TournamentStatusPill,
+  formatCrownsUsd,
+} from "@/components/tournaments/KnockoutBracketView";
 import {
   TournamentTab,
+  getTournamentById,
   listTournaments,
   registerForTournament,
+  startTournament,
 } from "@/lib/api/tournaments";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils/cn";
 
-const TABS: { id: Exclude<TournamentTab, "all">; label: string }[] = [
-  { id: "official", label: "Official" },
-  { id: "community", label: "Community" },
+const HUB_TABS: { id: Exclude<TournamentTab, "all">; label: string }[] = [
+  { id: "official", label: "Official CheckMate" },
+  { id: "community", label: "Community Brackets" },
   { id: "mine", label: "My Brackets" },
 ];
 
-function BracketNode({ match, playerNameMap }: { match: TournamentMatch; playerNameMap: Map<string, string> }) {
-  const whiteName = match.whiteUid ? playerNameMap.get(match.whiteUid) ?? "Player" : "TBD";
-  const blackName = match.blackUid ? playerNameMap.get(match.blackUid) ?? "Player" : match.isBye ? "BYE" : "TBD";
+type StatusFilterId = "ALL" | "REGISTRATION_OPEN" | "IN_PROGRESS" | "COMPLETED";
 
-  return (
-    <div className="rounded bg-surface border border-[#1E2534] overflow-hidden text-xs font-stats-mono">
-      <div
-        className={cn(
-          "px-2.5 py-1.5 flex items-center justify-between gap-2 border-b border-[#1E2534]",
-          match.winnerUid === match.whiteUid && match.winnerUid ? "text-primary font-bold" : "text-text-primary"
-        )}
-      >
-        <span className="truncate">{whiteName}</span>
-        {match.winnerUid === match.whiteUid && match.winnerUid && <span>W</span>}
-      </div>
-      <div
-        className={cn(
-          "px-2.5 py-1.5 flex items-center justify-between gap-2",
-          match.winnerUid === match.blackUid && match.winnerUid ? "text-primary font-bold" : "text-[#9BA3B4]"
-        )}
-      >
-        <span className="truncate">{blackName}</span>
-        {match.winnerUid === match.blackUid && match.winnerUid && <span>W</span>}
-      </div>
-    </div>
-  );
-}
+const STATUS_FILTERS: { id: StatusFilterId; label: string }[] = [
+  { id: "ALL", label: "All" },
+  { id: "REGISTRATION_OPEN", label: "Open" },
+  { id: "IN_PROGRESS", label: "Live" },
+  { id: "COMPLETED", label: "Completed" },
+];
 
-function TournamentBracketPreview({ tournament }: { tournament: Tournament }) {
-  if (!tournament.matches.length) return null;
-
-  const playerNameMap = new Map<string, string>();
-  tournament.players.forEach((p) => playerNameMap.set(p.uid, p.displayName));
-
-  const maxRound = Math.max(...tournament.matches.map((m) => m.round));
-  const rounds = Array.from({ length: maxRound }, (_, i) => i + 1);
-
-  return (
-    <div className="rounded-md bg-[#141923] border border-[#1E2534] p-4 space-y-3 overflow-x-auto">
-      <div className="flex items-center justify-between">
-        <h3 className="font-headline-md text-sm font-bold text-text-primary flex items-center gap-2">
-          <TournamentBracketIcon size={16} className="text-primary" />
-          Live Bracket — {tournament.title}
-        </h3>
-        <span className="text-[11px] font-stats-mono text-[#8C93A4] uppercase">{tournament.status}</span>
-      </div>
-
-      <div className="flex gap-4 min-w-[520px]">
-        {rounds.map((r) => {
-          const roundMatches = tournament.matches.filter((m) => m.round === r);
-          const label =
-            r === maxRound ? "Final" : r === maxRound - 1 ? "Semifinals" : `Round ${r}`;
-          return (
-            <div key={r} className="flex-1 min-w-[160px] space-y-2">
-              <div className="text-[10px] font-stats-mono uppercase tracking-wider text-[#8C93A4]">
-                {label}
-              </div>
-              <div className="flex flex-col justify-around gap-3">
-                {roundMatches.map((m) => (
-                  <BracketNode key={m.id} match={m} playerNameMap={playerNameMap} />
-                ))}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
+function formatStartsLabel(startsAt: string, status: TournamentStatus): string {
+  if (status === "IN_PROGRESS" || status === "SETTLING") return "In progress";
+  if (status === "COMPLETED") return "Finished";
+  if (status === "CANCELLED" || status === "CANCELLING") return "Cancelled";
+  const diffMs = new Date(startsAt).getTime() - Date.now();
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return "Starting soon";
+  const mins = Math.round(diffMs / 60000);
+  if (mins < 60) return `Starts in ${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `Starts in ${hrs}h ${remMins}m` : `Starts in ${hrs}h`;
 }
 
 export default function TournamentsPage() {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, isLoading: isAuthLoading, availableBalance, updateWalletBalance } = useAuth();
   const queryClient = useQueryClient();
+
   const [activeTab, setActiveTab] = useState<Exclude<TournamentTab, "all">>("official");
+  const [statusFilter, setStatusFilter] = useState<StatusFilterId>("ALL");
+  const [selectedTournamentId, setSelectedTournamentId] = useState<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
 
-  const canFetch = activeTab !== "mine" || isAuthenticated;
+  const canFetchList = activeTab !== "mine" || isAuthenticated;
 
-  const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["tournaments", activeTab],
-    queryFn: () => listTournaments({ tab: activeTab, limit: 20 }),
-    enabled: canFetch,
-    staleTime: 25_000,
+  const listQuery = useQuery({
+    queryKey: ["tournaments", activeTab, statusFilter],
+    enabled: canFetchList,
+    staleTime: 15_000,
+    queryFn: () =>
+      listTournaments({
+        tab: activeTab,
+        status: statusFilter === "ALL" ? undefined : statusFilter,
+        limit: 20,
+      }),
+  });
+
+  const detailQuery = useQuery({
+    queryKey: ["tournament-detail", selectedTournamentId],
+    enabled: Boolean(selectedTournamentId),
+    staleTime: 10_000,
+    queryFn: () => getTournamentById(selectedTournamentId!),
   });
 
   const joinMutation = useMutation({
     mutationFn: (tournamentId: string) => registerForTournament(tournamentId),
-    onSuccess: () => {
-      toast.success("You're locked into the bracket!");
-      queryClient.invalidateQueries({ queryKey: ["tournaments"] });
+    onSuccess: (res) => {
+      const joined = res?.data?.tournament;
+      if (joined && joined.entryFeeCrowns > 0) {
+        updateWalletBalance(Math.max(0, availableBalance - joined.entryFeeCrowns));
+      }
+      toast.success("Seat locked in tournament escrow!");
+      void queryClient.invalidateQueries({ queryKey: ["tournaments"] });
+      void queryClient.invalidateQueries({ queryKey: ["tournament-detail", selectedTournamentId] });
+      void queryClient.invalidateQueries({ queryKey: ["wallet"] });
     },
     onError: (err: unknown) => {
       const message =
-        (err as { message?: string })?.message ||
-        "Could not join tournament";
+        err && typeof err === "object" && "message" in err && typeof err.message === "string"
+          ? err.message
+          : "Could not join tournament";
       toast.error(message);
     },
   });
 
-  const tournaments = data?.data?.tournaments ?? [];
-  const featured = tournaments[0] ?? null;
-  const rest = tournaments.slice(1);
+  const startMutation = useMutation({
+    mutationFn: (tournamentId: string) => startTournament(tournamentId),
+    onSuccess: (res) => {
+      const updated = res?.data?.tournament;
+      if (updated?.status === "CANCELLED") {
+        toast.info("Minimum players not met — 100% of escrowed Crowns refunded.");
+      } else {
+        toast.success("Bracket generated and tournament started!");
+      }
+      void queryClient.invalidateQueries({ queryKey: ["tournaments"] });
+      void queryClient.invalidateQueries({ queryKey: ["tournament-detail", selectedTournamentId] });
+    },
+    onError: (err: unknown) => {
+      const message =
+        err && typeof err === "object" && "message" in err && typeof err.message === "string"
+          ? err.message
+          : "Could not start tournament";
+      toast.error(message);
+    },
+  });
+
+  const tournaments: Tournament[] = listQuery.data?.data?.tournaments ?? [];
+  const selectedTournament: Tournament | null =
+    detailQuery.data?.data?.tournament ??
+    tournaments.find((t) => t.id === selectedTournamentId) ??
+    null;
+
+  const handleOpenHostModal = () => {
+    if (!isAuthenticated) {
+      toast.error("Please sign in to host a tournament.");
+      return;
+    }
+    setIsCreateOpen(true);
+  };
+
+  const handleJoin = (tournamentId: string) => {
+    if (!isAuthenticated) {
+      toast.error("Please sign in to join this tournament.");
+      return;
+    }
+    joinMutation.mutate(tournamentId);
+  };
 
   return (
     <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex flex-col">
       <GameRail />
 
       <main className="flex-1 md:pl-[180px] pb-24 md:pb-12 min-w-0">
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-10 pt-8 space-y-6">
-          {/* Header */}
-          <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div className="space-y-1">
-              <h1 className="font-headline-lg text-3xl font-bold tracking-tight flex items-center gap-2.5">
-                <CheckMateCrownIcon size={28} className="text-primary" />
-                Tournaments
-              </h1>
-              <p className="text-xs font-stats-mono text-[#9BA3B4] tracking-wide">
-                Single-Elimination Knockout • Strict Escrow • 5% Entry Fee • Auto Payouts
-              </p>
+        {selectedTournamentId ? (
+          detailQuery.isLoading && !selectedTournament ? (
+            <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 space-y-5 animate-pulse">
+              <div className="h-11 w-36 rounded-lg bg-[#1E222B]" />
+              <div className="h-44 rounded-xl bg-[#1E222B]" />
+              <div className="h-80 rounded-xl bg-[#1E222B]" />
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (!isAuthenticated) {
-                  toast.error("Please sign in to host a tournament.");
-                  return;
-                }
-                setIsCreateOpen(true);
-              }}
-              className="btn-gold-3d-sm min-h-[44px] px-4 rounded-lg text-xs font-bold uppercase tracking-wider self-start sm:self-auto"
-            >
-              + Host a Tournament
-            </button>
-          </header>
-
-          {/* Segmented Tabs */}
-          <div className="flex w-full sm:inline-flex sm:w-auto overflow-x-auto rounded-md bg-[#141923] border border-[#1E2534] p-1 gap-1">
-            {TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  "min-h-[44px] px-4 rounded text-xs font-headline-md font-bold transition-colors whitespace-nowrap",
-                  activeTab === tab.id
-                    ? "bg-gold text-surface shadow-[0_2px_0_#7D6530]"
-                    : "text-[#9BA3B4] hover:text-text-primary"
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Unauthenticated prompt on My Brackets */}
-          {activeTab === "mine" && !isAuthenticated ? (
-            <div className="rounded-md bg-[#141923] border border-[#1E2534] p-10 text-center space-y-3">
-              <h2 className="font-headline-md text-lg font-bold">Sign in to view your brackets</h2>
-              <p className="text-xs text-[#9BA3B4]">
-                Track your active Single-Elimination matches and escrow payouts.
-              </p>
-              <Link
-                href="/login"
-                className="inline-flex min-h-[44px] px-6 items-center justify-center rounded bg-gold text-surface font-headline-md text-sm font-bold"
-              >
-                Sign In
-              </Link>
-            </div>
-          ) : isLoading ? (
-            <div className="space-y-4 animate-pulse">
-              <div className="h-40 rounded-md bg-[#141923] border border-[#1E2534]" />
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="h-36 rounded-md bg-[#141923] border border-[#1E2534]" />
-                <div className="h-36 rounded-md bg-[#141923] border border-[#1E2534]" />
-                <div className="h-36 rounded-md bg-[#141923] border border-[#1E2534]" />
+          ) : detailQuery.isError && !selectedTournament ? (
+            <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 pt-8">
+              <div className="bg-[#1E222B] border border-[#C2555A]/40 rounded-xl p-8 text-center space-y-4">
+                <p className="text-[15px] font-semibold text-[#F4F1EA]">
+                  Could not load tournament bracket right now.
+                </p>
+                <div className="flex items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => void detailQuery.refetch()}
+                    className="btn-gold-3d-sm min-h-[44px] px-5 rounded-lg text-[13px] font-bold cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTournamentId(null)}
+                    className="min-h-[44px] px-5 rounded-lg bg-[#161920] hover:bg-[#252A36] text-[13px] font-semibold text-[#F4F1EA] cursor-pointer"
+                  >
+                    Back to Hub
+                  </button>
+                </div>
               </div>
             </div>
-          ) : isError ? (
-            <div className="rounded-md bg-[#141923] border border-error/40 p-8 text-center space-y-3">
-              <p className="text-sm text-text-primary">Could not load tournaments right now.</p>
+          ) : selectedTournament ? (
+            <KnockoutBracketView
+              tournament={selectedTournament}
+              currentUid={user?.uid}
+              isJoining={joinMutation.isPending}
+              isStarting={startMutation.isPending}
+              onJoin={handleJoin}
+              onStart={(id) => startMutation.mutate(id)}
+              onBack={() => setSelectedTournamentId(null)}
+            />
+          ) : null
+        ) : (
+          <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 space-y-6">
+            {/* Header */}
+            <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <span className="w-11 h-11 rounded-lg overflow-hidden bg-[#101216] shrink-0 mt-0.5">
+                  <Image
+                    src="/assets/icon-tournaments.jpg"
+                    alt=""
+                    width={44}
+                    height={44}
+                    className="w-full h-full object-cover"
+                  />
+                </span>
+                <div className="min-w-0">
+                  <h1 className="text-[24px] sm:text-[28px] font-bold tracking-[-0.02em] text-[#F4F1EA] leading-tight">
+                    Knockout Tournaments
+                  </h1>
+                  <p className="text-[12px] sm:text-[13px] text-[#9BA3B4] mt-0.5">
+                    Single-Elimination Brackets • Strict Server Escrow • 5% Platform Fee on Paid Entries
+                  </p>
+                </div>
+              </div>
+
               <button
                 type="button"
-                onClick={() => refetch()}
-                className="min-h-[44px] px-5 rounded bg-gold text-surface font-headline-md text-xs font-bold"
+                onClick={handleOpenHostModal}
+                className="btn-gold-3d-sm min-h-[44px] px-4 rounded-lg text-[13px] font-bold inline-flex items-center justify-center gap-1.5 self-start sm:self-auto shrink-0 cursor-pointer"
               >
-                Retry
+                <AddIcon sx={{ fontSize: 18 }} aria-hidden="true" />
+                <span>Host a Tournament</span>
               </button>
-            </div>
-          ) : tournaments.length === 0 ? (
-            <div className="rounded-md bg-[#141923] border border-[#1E2534] p-12 text-center space-y-3">
-              <TournamentBracketIcon size={36} className="text-gold/60 mx-auto" />
-              <h2 className="font-headline-md text-lg font-bold">No tournaments here yet</h2>
-              <p className="text-xs text-[#9BA3B4] max-w-md mx-auto">
-                Be the first to launch a Single-Elimination Knockout bracket for Crowns or a free community freeroll.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!isAuthenticated) {
-                    toast.error("Please sign in to host a tournament.");
-                    return;
-                  }
-                  setIsCreateOpen(true);
-                }}
-                className="inline-flex min-h-[44px] px-5 items-center justify-center rounded bg-gold text-surface font-headline-md text-xs font-bold shadow-[0_2px_0_#7D6530]"
+            </header>
+
+            {/* Filter Bar: 3 Segmented Tabs + Compact Status Pills */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div
+                className="inline-flex items-center bg-[#101216] border border-[#282E3A] rounded-lg p-1 gap-1 overflow-x-auto max-w-full"
+                role="tablist"
+                aria-label="Tournament category"
               >
-                + Host a Tournament
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-6">
-              {/* Featured Spotlight */}
-              {featured && (
-                <section className="rounded-md bg-[#141923] border border-gold/40 p-5 sm:p-6 shadow-[0_4px_0_#07090D] flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-                  <div className="space-y-2.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="px-2 py-0.5 rounded bg-gold/15 border border-gold/40 text-primary text-[10px] font-stats-mono font-bold uppercase tracking-wider">
-                        {featured.isOfficial ? "Official" : featured.fundingMode === "organizer_funded" ? "Sponsored" : "Community"}
-                      </span>
-                      <span className="text-xs font-stats-mono text-[#9BA3B4] capitalize">
-                        {featured.timeControlCategory} • {featured.bracketSize} Players
-                      </span>
-                    </div>
-                    <h2 className="font-headline-md text-2xl font-bold truncate">{featured.title}</h2>
-                    <div className="flex flex-wrap gap-2 text-[11px] font-stats-mono">
-                      <span className="px-2 py-1 rounded bg-surface border border-[#1E2534] text-primary">
-                        Pot: {featured.totalEscrowPotCrowns.toLocaleString()} 👑
-                      </span>
-                      <span className="px-2 py-1 rounded bg-surface border border-[#1E2534] text-[#D0C5B2]">
-                        1st {featured.prizeSplit.firstPercent}% • 2nd {featured.prizeSplit.secondPercent}% • 3rd {featured.prizeSplit.thirdPercent}%
-                      </span>
-                      {featured.entryFeeCrowns > 0 && (
-                        <span className="px-2 py-1 rounded bg-surface border border-[#1E2534] text-[#8C93A4]">
-                          {featured.platformFeePercent}% Fee
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-3 shrink-0">
-                    <div className="w-full sm:w-44 space-y-1">
-                      <div className="flex justify-between text-[11px] font-stats-mono text-[#9BA3B4]">
-                        <span>{featured.playerCount}/{featured.bracketSize} Joined</span>
-                        <span>{Math.round((featured.playerCount / featured.bracketSize) * 100)}%</span>
-                      </div>
-                      <div className="h-2 rounded-full bg-surface border border-[#1E2534] overflow-hidden">
-                        <div
-                          className="h-full bg-gold transition-all"
-                          style={{ width: `${Math.min(100, (featured.playerCount / featured.bracketSize) * 100)}%` }}
-                        />
-                      </div>
-                    </div>
-
+                {HUB_TABS.map((tab) => {
+                  const active = activeTab === tab.id;
+                  return (
                     <button
+                      key={tab.id}
                       type="button"
-                      disabled={
-                        joinMutation.isPending ||
-                        featured.status !== "REGISTRATION_OPEN" ||
-                        (user ? featured.playerUids.includes(user.uid) : false)
-                      }
-                      onClick={() => {
-                        if (!isAuthenticated) {
-                          toast.error("Please sign in to join this tournament.");
-                          return;
-                        }
-                        joinMutation.mutate(featured.id);
-                      }}
-                      className="min-h-[44px] px-5 rounded bg-gold text-surface font-headline-md text-xs font-bold shadow-[0_3px_0_#7D6530] hover:brightness-105 disabled:opacity-50 transition-all whitespace-nowrap"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={cn(
+                        "min-h-[44px] px-3.5 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer",
+                        active
+                          ? "bg-[#1E222B] text-[#F4F1EA] ring-1 ring-[#C9A84C]/60"
+                          : "text-[#9BA3B4] hover:text-[#F4F1EA]"
+                      )}
                     >
-                      {user && featured.playerUids.includes(user.uid)
-                        ? "Already Joined"
-                        : featured.status !== "REGISTRATION_OPEN"
-                        ? featured.status.replace(/_/g, " ")
-                        : featured.entryFeeCrowns > 0
-                        ? `Join Bracket — ${featured.entryFeeCrowns} 👑`
-                        : "Join Free Bracket"}
+                      {tab.label}
                     </button>
-                  </div>
-                </section>
-              )}
+                  );
+                })}
+              </div>
 
-              {/* Bracket Tree Preview (when started) */}
-              {featured && featured.matches.length > 0 && (
-                <TournamentBracketPreview tournament={featured} />
-              )}
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Status filter">
+                {STATUS_FILTERS.map((st) => {
+                  const active = statusFilter === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setStatusFilter(st.id)}
+                      className={cn(
+                        "min-h-[44px] px-3.5 rounded-lg text-[12px] font-semibold transition-colors cursor-pointer",
+                        active
+                          ? "bg-[#252A36] ring-1 ring-[#C9A84C] text-[#F4F1EA]"
+                          : "bg-[#1E222B] hover:bg-[#252A36] text-[#9BA3B4]"
+                      )}
+                    >
+                      {st.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-              {/* Remaining Cards */}
-              {rest.length > 0 && (
-                <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {rest.map((t) => {
-                    const alreadyJoined = user ? t.playerUids.includes(user.uid) : false;
-                    return (
-                      <div
-                        key={t.id}
-                        className="rounded-md bg-[#141923] border border-[#1E2534] p-4 flex flex-col justify-between gap-4 shadow-[0_3px_0_#07090D]"
-                      >
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between text-[10px] font-stats-mono uppercase">
-                            <span className="text-primary">{t.isOfficial ? "Official" : "Community"}</span>
-                            <span className="text-[#8C93A4]">{t.playerCount}/{t.bracketSize}</span>
+            {/* Content States */}
+            {activeTab === "mine" && isAuthLoading ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-pulse">
+                <div className="h-56 rounded-xl bg-[#1E222B]" />
+                <div className="h-56 rounded-xl bg-[#1E222B]" />
+              </div>
+            ) : activeTab === "mine" && !isAuthenticated ? (
+              <div className="bg-[#1E222B] border border-[#282E3A] rounded-xl p-10 text-center space-y-3">
+                <h2 className="text-[18px] font-bold text-[#F4F1EA]">
+                  Sign in to view your brackets
+                </h2>
+                <p className="text-[13px] text-[#9BA3B4] max-w-md mx-auto">
+                  Track your active Single-Elimination matches, hosted events, and escrow payouts.
+                </p>
+                <Link
+                  href="/login"
+                  className="btn-gold-3d-sm inline-flex min-h-[44px] px-6 items-center justify-center rounded-lg text-[13px] font-bold"
+                >
+                  Sign In
+                </Link>
+              </div>
+            ) : listQuery.isLoading ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-pulse">
+                <div className="h-56 rounded-xl bg-[#1E222B]" />
+                <div className="h-56 rounded-xl bg-[#1E222B]" />
+                <div className="h-56 rounded-xl bg-[#1E222B]" />
+                <div className="h-56 rounded-xl bg-[#1E222B]" />
+              </div>
+            ) : listQuery.isError ? (
+              <div className="bg-[#1E222B] border border-[#C2555A]/40 rounded-xl p-8 text-center space-y-3">
+                <p className="text-[14px] text-[#F4F1EA]">
+                  Could not load tournaments right now.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void listQuery.refetch()}
+                  className="btn-gold-3d-sm min-h-[44px] px-5 rounded-lg text-[13px] font-bold cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : tournaments.length === 0 ? (
+              <div className="bg-[#1E222B] border border-[#282E3A] rounded-xl p-12 text-center space-y-3">
+                <AccountTreeOutlinedIcon sx={{ fontSize: 38 }} className="text-[#C9A84C]/70 mx-auto" />
+                <h2 className="text-[18px] font-bold text-[#F4F1EA]">
+                  No tournaments found
+                </h2>
+                <p className="text-[13px] text-[#9BA3B4] max-w-md mx-auto">
+                  Launch a Single-Elimination Knockout bracket for Crowns or a free community freeroll.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleOpenHostModal}
+                  className="btn-gold-3d-sm inline-flex min-h-[44px] px-5 items-center justify-center gap-1.5 rounded-lg text-[13px] font-bold cursor-pointer"
+                >
+                  <AddIcon sx={{ fontSize: 18 }} />
+                  <span>Host a Tournament</span>
+                </button>
+              </div>
+            ) : (
+              /* 2-Column Matte Tournament Cards */
+              <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {tournaments.map((t) => {
+                  const isJoined = Boolean(user && t.playerUids.includes(user.uid));
+                  const isOrganizer = Boolean(user && t.organizerUid === user.uid);
+                  const isBracketFull = t.playerCount >= t.bracketSize;
+                  const cannotJoinOwnPaid =
+                    isOrganizer &&
+                    (t.entryFeeCrowns > 0 ||
+                      t.totalEscrowPotCrowns > 0 ||
+                      t.sponsoredPoolCrowns > 0);
+                  const hasLockedEscrow = t.totalEscrowPotCrowns > 0;
+                  const fillPct = Math.min(
+                    100,
+                    Math.round((t.playerCount / Math.max(1, t.bracketSize)) * 100)
+                  );
+                  const displayPot =
+                    hasLockedEscrow
+                      ? t.totalEscrowPotCrowns
+                      : t.fundingMode === "player_funded"
+                      ? t.entryFeeCrowns * t.bracketSize
+                      : t.sponsoredPoolCrowns;
+
+                  return (
+                    <article
+                      key={t.id}
+                      className="bg-[#1E222B] rounded-xl p-5 flex flex-col justify-between gap-4"
+                    >
+                      <div className="space-y-3">
+                        {/* Top Badges */}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <TournamentFundingBadge fundingMode={t.fundingMode} />
+                            <TournamentStatusPill status={t.status} />
                           </div>
-                          <h3 className="font-headline-md text-base font-bold truncate">{t.title}</h3>
-                          <p className="text-xs font-stats-mono text-[#9BA3B4] capitalize">
-                            {t.timeControlCategory} • Pot {t.totalEscrowPotCrowns.toLocaleString()} 👑
+                          <span className="font-tabular text-[12px] text-[#9BA3B4] capitalize">
+                            {t.timeControlCategory} • {t.timeControlId}
+                          </span>
+                        </div>
+
+                        {/* Title & Organizer */}
+                        <div>
+                          <h2 className="text-[17px] font-bold text-[#F4F1EA] leading-snug truncate">
+                            {t.title}
+                          </h2>
+                          <p className="text-[12px] text-[#9BA3B4] mt-0.5">
+                            Hosted by{" "}
+                            <span className="text-[#F4F1EA] font-semibold">
+                              {t.isOfficial ? "CheckMate" : t.organizerName}
+                            </span>
                           </p>
                         </div>
 
+                        {/* 3-Column Metrics Strip */}
+                        <div className="bg-[#161920] rounded-lg px-3.5 py-3 grid grid-cols-3 gap-2">
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#9BA3B4]">
+                              Entry
+                            </div>
+                            <div className="font-tabular text-[14px] font-bold text-[#F4F1EA] mt-0.5 inline-flex items-center gap-1 truncate">
+                              {t.entryFeeCrowns === 0 ? (
+                                "Free"
+                              ) : (
+                                <>
+                                  <Image
+                                    src="/Crown Coin Logo Official.png"
+                                    alt=""
+                                    width={14}
+                                    height={14}
+                                    className="w-3.5 h-3.5 object-contain shrink-0"
+                                  />
+                                  <span>{t.entryFeeCrowns.toLocaleString()}</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#9BA3B4]">
+                              {hasLockedEscrow ? "Escrow Pot" : "Projected Pot"}
+                            </div>
+                            <div className="font-tabular text-[14px] font-bold text-[#C9A84C] mt-0.5 inline-flex items-center gap-1 truncate">
+                              <Image
+                                src="/Crown Coin Logo Official.png"
+                                alt=""
+                                width={14}
+                                height={14}
+                                className="w-3.5 h-3.5 object-contain shrink-0"
+                              />
+                              <span>{displayPot.toLocaleString()}</span>
+                            </div>
+                            <div className="font-tabular text-[10px] text-[#9BA3B4]">
+                              {formatCrownsUsd(displayPot)}
+                            </div>
+                          </div>
+
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#9BA3B4]">
+                              Players
+                            </div>
+                            <div className="font-tabular text-[14px] font-bold text-[#F4F1EA] mt-0.5">
+                              {t.playerCount}/{t.bracketSize}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Capacity Bar */}
+                        <div className="h-1.5 w-full bg-[#161920] rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-[#C9A84C] rounded-full transition-all duration-300"
+                            style={{ width: `${fillPct}%` }}
+                          />
+                        </div>
+
+                        {/* Prize Split & Countdown Micro-Row */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-tabular text-[#9BA3B4]">
+                          <span>
+                            1st {t.prizeSplit.firstPercent}% • 2nd {t.prizeSplit.secondPercent}% • 3rd{" "}
+                            {t.prizeSplit.thirdPercent}%
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <AccessTimeIcon sx={{ fontSize: 13 }} aria-hidden="true" />
+                            {formatStartsLabel(t.startsAt, t.status)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Action Row */}
+                      <div className="grid grid-cols-2 gap-2.5 pt-1">
+                        {t.status === "REGISTRATION_OPEN" && !cannotJoinOwnPaid ? (
+                          <button
+                            type="button"
+                            disabled={isJoined || isBracketFull || joinMutation.isPending}
+                            onClick={() => handleJoin(t.id)}
+                            className={cn(
+                              "min-h-[44px] px-3 rounded-lg text-[13px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors",
+                              isJoined
+                                ? "bg-[#4B9B6E]/15 text-[#67C28D] ring-1 ring-[#4B9B6E]/40 cursor-default"
+                                : isBracketFull
+                                ? "bg-[#161920] text-[#9BA3B4] cursor-default"
+                                : "bg-[#252A36] hover:bg-[#2F3646] text-[#F4F1EA] cursor-pointer disabled:opacity-50"
+                            )}
+                          >
+                            {isJoined ? (
+                              <>
+                                <CheckIcon sx={{ fontSize: 16 }} />
+                                <span>Joined</span>
+                              </>
+                            ) : isBracketFull ? (
+                              "Bracket Full"
+                            ) : t.entryFeeCrowns > 0 ? (
+                              "Join Bracket"
+                            ) : (
+                              "Join Free"
+                            )}
+                          </button>
+                        ) : (
+                          <div className="min-h-[44px] px-3 rounded-lg bg-[#161920] text-[#9BA3B4] text-[12px] font-semibold flex items-center justify-center">
+                            {cannotJoinOwnPaid
+                              ? "You're Hosting"
+                              : t.status.replace(/_/g, " ")}
+                          </div>
+                        )}
+
                         <button
                           type="button"
-                          disabled={alreadyJoined || t.status !== "REGISTRATION_OPEN" || joinMutation.isPending}
-                          onClick={() => {
-                            if (!isAuthenticated) {
-                              toast.error("Please sign in to join this tournament.");
-                              return;
-                            }
-                            joinMutation.mutate(t.id);
-                          }}
-                          className="min-h-[44px] w-full rounded border border-gold/45 text-primary hover:bg-gold/10 font-headline-md text-xs font-bold disabled:opacity-50 transition-colors"
+                          onClick={() => setSelectedTournamentId(t.id)}
+                          className="min-h-[44px] px-3 rounded-lg bg-[#161920] hover:bg-[#252A36] text-[#C9A84C] text-[13px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                         >
-                          {alreadyJoined
-                            ? "Joined"
-                            : t.status !== "REGISTRATION_OPEN"
-                            ? t.status.replace(/_/g, " ")
-                            : t.entryFeeCrowns > 0
-                            ? `Join — ${t.entryFeeCrowns} 👑`
-                            : "Join Free"}
+                          <AccountTreeOutlinedIcon sx={{ fontSize: 16 }} aria-hidden="true" />
+                          <span>View Bracket</span>
                         </button>
                       </div>
-                    );
-                  })}
-                </section>
-              )}
-            </div>
-          )}
-        </div>
+                    </article>
+                  );
+                })}
+              </section>
+            )}
+          </div>
+        )}
       </main>
 
-      <CreateTournamentModal isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} />
+      <CreateTournamentModal
+        isOpen={isCreateOpen}
+        onClose={() => setIsCreateOpen(false)}
+        onCreated={(id) => {
+          setActiveTab("community");
+          setSelectedTournamentId(id);
+        }}
+      />
     </div>
   );
 }

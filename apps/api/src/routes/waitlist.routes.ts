@@ -114,8 +114,10 @@ router.post("/join", joinLimiter, validateRequest(joinWaitlistSchema), async (re
         status: result.status,
       })
     );
-  } catch (err) {
-    console.error("Error joining waitlist:", err);
+  } catch (err: unknown) {
+    logger.error("Error joining waitlist", {
+      error: err instanceof Error ? err.message : String(err),
+    });
     return res.status(500).json(error("Internal server error during waitlist join"));
   }
 });
@@ -152,8 +154,10 @@ router.get("/status", async (req: Request, res: Response) => {
         estimatedActivation: "this week",
       })
     );
-  } catch (err) {
-    console.error("Error checking status:", err);
+  } catch (err: unknown) {
+    logger.error("Error checking waitlist status", {
+      error: err instanceof Error ? err.message : String(err),
+    });
     return res.status(500).json(error("Internal server error checking status"));
   }
 });
@@ -183,8 +187,10 @@ router.get("/count", async (req: Request, res: Response) => {
         maxSpots,
       })
     );
-  } catch (err) {
-    console.error("Error getting waitlist count:", err);
+  } catch (err: unknown) {
+    logger.error("Error getting waitlist count", {
+      error: err instanceof Error ? err.message : String(err),
+    });
     return res.status(500).json(error("Internal server error"));
   }
 });

@@ -2,16 +2,22 @@ import { Request, Response } from 'express';
 import { db } from '../config/firebase.config';
 import { matchmakingService } from '../services/matchmaking.service';
 import { escrowCrowns, releaseEscrow } from '../services/wallet.service';
-import { rpToRank, resolveTimeControl } from '@checkmate/shared-types';
+import { rpToRank, resolveTimeControl, Rank } from '@checkmate/shared-types';
+import { AppError } from '../utils/errors';
+import { logger } from '../utils/logger';
 
 export const joinLobby = async (req: Request, res: Response) => {
   try {
-    const { mode, timeControlId, stakeAmountCrowns } = req.body;
-    const isGuest = (req as any).isGuest;
+    const { mode, timeControlId, stakeAmountCrowns } = req.body as {
+      mode: 'friendly' | 'competitive' | 'paid' | 'play_online' | 'online_pro';
+      timeControlId: string;
+      stakeAmountCrowns: number;
+    };
+    const isGuest = Boolean(req.isGuest);
 
     let uid: string;
-    let elo: number = 1200;
-    let rank: any = rpToRank(0, false);
+    let elo = 1200;
+    let rank: Rank = rpToRank(0, false);
     let escrowTxRef: string | undefined;
 
     if (isGuest) {
@@ -19,11 +25,19 @@ export const joinLobby = async (req: Request, res: Response) => {
         res.status(403).json({ success: false, error: 'Guests can only play casual Play Online' });
         return;
       }
-      const guest = (req as any).guestUser;
+      const guest = req.guestUser;
+      if (!guest) {
+        res.status(401).json({ success: false, error: 'Guest session required' });
+        return;
+      }
       uid = guest.guestId;
       elo = guest.elo || 1200;
     } else {
-      uid = (req as any).user.uid;
+      if (!req.user?.uid) {
+        res.status(401).json({ success: false, error: 'Authentication required' });
+        return;
+      }
+      uid = req.user.uid;
     }
 
     if (!matchmakingService.markJoining(uid)) {
@@ -63,25 +77,46 @@ export const joinLobby = async (req: Request, res: Response) => {
         joinedAt: new Date(),
         status: 'waiting',
       });
-    } catch (joinErr) {
+    } catch (joinErr: unknown) {
       if (escrowed && escrowTxRef && stakeAmountCrowns > 0) {
-        await releaseEscrow(uid, stakeAmountCrowns, `release_${escrowTxRef}`).catch(() => {});
+        await releaseEscrow(uid, stakeAmountCrowns, `release_${escrowTxRef}`).catch((relErr: unknown) =>
+          logger.error('Failed to release escrow after joinLobby error', {
+            uid,
+            escrowTxRef,
+            error: relErr instanceof Error ? relErr.message : String(relErr),
+          })
+        );
       }
       throw joinErr;
     } finally {
       matchmakingService.clearJoining(uid);
     }
 
-    res.json({ success: true, data: { queued: true, queuePosition: matchmakingService.getAllEntries().length } });
-  } catch (error: any) {
-    res.status(400).json({ success: false, error: error.message });
+    res.json({
+      success: true,
+      data: { queued: true, queuePosition: matchmakingService.getAllEntries().length },
+    });
+  } catch (error: unknown) {
+    if (error instanceof AppError) {
+      res.status(error.statusCode).json({ success: false, error: error.message });
+      return;
+    }
+    res.status(400).json({
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to join lobby',
+    });
   }
 };
 
 export const leaveLobby = async (req: Request, res: Response) => {
   try {
-    const isGuest = (req as any).isGuest;
-    const uid = isGuest ? (req as any).guestUser.guestId : (req as any).user.uid;
+    const isGuest = Boolean(req.isGuest);
+    const uid = isGuest ? req.guestUser?.guestId : req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ success: false, error: 'Authentication required' });
+      return;
+    }
+
     const entry = matchmakingService.removeFromQueue(uid);
 
     if (entry && entry.status === 'waiting' && entry.stakeAmountCrowns > 0 && !isGuest) {
@@ -90,62 +125,70 @@ export const leaveLobby = async (req: Request, res: Response) => {
     }
 
     res.json({ success: true, data: { left: true, crownsReturned: entry?.stakeAmountCrowns ?? 0 } });
-  } catch (error: any) {
-    res.status(400).json({ success: false, error: error.message });
+  } catch (error: unknown) {
+    res.status(400).json({
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to leave lobby',
+    });
   }
 };
 
-export const getQueueDepths = async (req: Request, res: Response) => {
+export const getQueueDepths = async (_req: Request, res: Response) => {
   try {
     const entries = matchmakingService.getAllEntries();
-    const depthsMap = new Map<string, number>();
+    const depthsMap = new Map<
+      string,
+      { mode: string; timeControlId: string; stakeAmountCrowns: number; depth: number }
+    >();
 
     for (const entry of entries) {
       if (entry.status === 'waiting') {
-        const key = `${entry.mode}_${entry.timeControlId}_${entry.stakeAmountCrowns}`;
-        depthsMap.set(key, (depthsMap.get(key) || 0) + 1);
+        const key = `${entry.mode}|${entry.timeControlId}|${entry.stakeAmountCrowns}`;
+        const existing = depthsMap.get(key);
+        if (existing) {
+          existing.depth += 1;
+        } else {
+          depthsMap.set(key, {
+            mode: entry.mode,
+            timeControlId: entry.timeControlId,
+            stakeAmountCrowns: entry.stakeAmountCrowns,
+            depth: 1,
+          });
+        }
       }
     }
 
-    const depthsArray = Array.from(depthsMap.entries()).map(([key, depth]) => {
-      const [mode, timeControlId, stake] = key.split('_');
-      return {
-        mode,
-        timeControlId,
-        stakeAmountCrowns: Number(stake),
-        depth,
-      };
+    res.json({ success: true, data: { depths: Array.from(depthsMap.values()) } });
+  } catch (error: unknown) {
+    res.status(400).json({
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to fetch queue depths',
     });
-
-    res.json({ success: true, data: { depths: depthsArray } });
-  } catch (error: any) {
-    res.status(400).json({ success: false, error: error.message });
   }
 };
 
 export const getStatus = async (req: Request, res: Response) => {
   try {
-    const isGuest = (req as any).isGuest;
-    const uid = isGuest ? (req as any).guestUser.guestId : (req as any).user.uid;
-    const entry = matchmakingService.getEntry(uid);
+    const isGuest = Boolean(req.isGuest);
+    const uid = isGuest ? req.guestUser?.guestId : req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ success: false, error: 'Authentication required' });
+      return;
+    }
 
+    const entry = matchmakingService.getEntry(uid);
     if (entry) {
       res.json({ success: true, data: { status: entry.status } });
       return;
     }
 
-    const gamesSnap = await db.collection('games')
-      .where('status', '==', 'active')
-      .get();
-    
-    let foundGameId = null;
-    for (const doc of gamesSnap.docs) {
-      const data = doc.data();
-      if (data.whiteUid === uid || data.blackUid === uid) {
-        foundGameId = doc.id;
-        break;
-      }
-    }
+    // Targeted indexed lookups instead of scanning all active games
+    const [whiteSnap, blackSnap] = await Promise.all([
+      db.collection('games').where('whiteUid', '==', uid).where('status', '==', 'active').limit(1).get(),
+      db.collection('games').where('blackUid', '==', uid).where('status', '==', 'active').limit(1).get(),
+    ]);
+
+    const foundGameId = whiteSnap.docs[0]?.id ?? blackSnap.docs[0]?.id ?? null;
 
     if (foundGameId) {
       res.json({ success: true, data: { status: 'matched', gameId: foundGameId } });
@@ -153,7 +196,10 @@ export const getStatus = async (req: Request, res: Response) => {
     }
 
     res.json({ success: true, data: { status: 'not_in_queue' } });
-  } catch (error: any) {
-    res.status(400).json({ success: false, error: error.message });
+  } catch (error: unknown) {
+    res.status(400).json({
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to fetch matchmaking status',
+    });
   }
 };

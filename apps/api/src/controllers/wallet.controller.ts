@@ -8,11 +8,16 @@ import { CROWN_BUNDLES } from "@checkmate/shared-types";
 import { getCurrencyForCountry, convertUSDToLocal } from "../services/exchangeRate.service";
 import * as walletService from "../services/wallet.service";
 import * as flutterwaveService from "../services/flutterwave.service";
+import * as diditService from "../services/didit.service";
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 export const walletController = {
   async getBalance(req: Request, res: Response): Promise<void> {
     try {
-      const uid = (req as any).user.uid;
+      const uid = req.user!.uid;
       const doc = await db.collection("users").doc(uid).get();
 
       if (!doc.exists) {
@@ -29,46 +34,45 @@ export const walletController = {
       };
 
       res.json(success({ wallet }));
-    } catch (err: any) {
-      logger.error("GetBalance error", { error: err.message });
+    } catch (err: unknown) {
+      logger.error("GetBalance error", { error: errorMessage(err) });
       res.status(500).json(error("Failed to fetch wallet balance"));
     }
   },
 
   async createKycSession(req: Request, res: Response): Promise<void> {
     try {
-      const uid = (req as any).user.uid;
-      
+      const uid = req.user!.uid;
+
       const userDoc = await db.collection("users").doc(uid).get();
       const userData = userDoc.data();
-      
+
       const now = Date.now();
       const isExpired = userData?.kycSessionExpiresAt ? now > userData.kycSessionExpiresAt : false;
-      
+
       if (
-        userData?.kycSessionUrl && 
+        userData?.kycSessionUrl &&
         !isExpired &&
-        (userData.kycStatus === 'resubmitted' || userData.kycStatus === 'unverified' || userData.kycStatus === 'pending')
+        (userData.kycStatus === "resubmitted" ||
+          userData.kycStatus === "unverified" ||
+          userData.kycStatus === "pending")
       ) {
-        // Reuse existing session URL for resubmissions or uncompleted flows if it hasn't expired
         res.json(success({ url: userData.kycSessionUrl }));
         return;
       }
-      
-      const url = await require('../services/didit.service').createKycSession(uid);
-      
-      // Save the session URL to the user document with a 7-day expiration fallback timestamp
-      // We rely primarily on Didit's "Expired" webhook, but this guarantees a fallback
+
+      const url = await diditService.createKycSession(uid);
+
       const expiresAt = now + 7 * 24 * 60 * 60 * 1000;
-      await db.collection("users").doc(uid).update({ 
+      await db.collection("users").doc(uid).update({
         kycSessionUrl: url,
-        kycSessionExpiresAt: expiresAt
+        kycSessionExpiresAt: expiresAt,
       });
-      
+
       res.json(success({ url }));
-    } catch (err: any) {
-      logger.error("Create KYC session error", { error: err.message });
-      if (err.statusCode) {
+    } catch (err: unknown) {
+      logger.error("Create KYC session error", { error: errorMessage(err) });
+      if (err instanceof AppError) {
         res.status(err.statusCode).json(error(err.message));
       } else {
         res.status(500).json(error("Failed to start identity verification"));
@@ -78,7 +82,7 @@ export const walletController = {
 
   async initiateDeposit(req: Request, res: Response): Promise<void> {
     try {
-      const uid = (req as any).user.uid;
+      const uid = req.user!.uid;
       const { bundleId } = req.body;
 
       if (!bundleId) {
@@ -93,10 +97,11 @@ export const walletController = {
       }
 
       const crowns = bundle.crowns;
-      // Calculate purchase price with configurable platform fee
+      // Integer-cent fee math (100 Crowns = $1.00 = 100 cents)
       const purchaseFeePercent = env.CROWN_PURCHASE_FEE_PERCENT ?? 2;
-      const baseUSD = crowns / 100;
-      const priceWithFeeUSD = Number((baseUSD * (1 + purchaseFeePercent / 100)).toFixed(2));
+      const feeCents = Math.round((crowns * purchaseFeePercent) / 100);
+      const totalCents = crowns + feeCents;
+      const priceWithFeeUSD = totalCents / 100;
       const selectedBundleId = bundle.id;
 
       // Get user info for payment
@@ -120,7 +125,7 @@ export const walletController = {
           uid,
           type: "crown_purchase",
           crownsAmount: crowns,
-          usdAmount: Math.round(priceWithFeeUSD * 100),
+          usdAmount: totalCents,
           currency,
           expectedAmount,
           feePercent: purchaseFeePercent,
@@ -145,8 +150,8 @@ export const walletController = {
       });
 
       res.json(success({ paymentLink, txRef }));
-    } catch (err: any) {
-      logger.error("InitiateDeposit error", { error: err.message });
+    } catch (err: unknown) {
+      logger.error("InitiateDeposit error", { error: errorMessage(err) });
       if (err instanceof AppError) {
         res.status(err.statusCode).json(error(err.message));
         return;
@@ -157,7 +162,7 @@ export const walletController = {
 
   async initiateWithdrawal(req: Request, res: Response): Promise<void> {
     try {
-      const uid = (req as any).user.uid;
+      const uid = req.user!.uid;
       const { crowns } = req.body;
 
       // Get user and check bank account
@@ -184,9 +189,12 @@ export const walletController = {
 
       const currency = getCurrencyForCountry(userData.country ?? "Other");
       const withdrawalFeePercent = env.WITHDRAWAL_FEE_PERCENT ?? 8;
+      // Integer-cent fee math (100 Crowns = $1.00 = 100 cents)
+      const feeCents = Math.round((crowns * withdrawalFeePercent) / 100);
+      const netCents = crowns - feeCents;
       const grossUsdAmount = crowns / 100;
-      const feeUsdAmount = Number((grossUsdAmount * (withdrawalFeePercent / 100)).toFixed(2));
-      const netUsdAmount = Number((grossUsdAmount - feeUsdAmount).toFixed(2));
+      const feeUsdAmount = feeCents / 100;
+      const netUsdAmount = netCents / 100;
       const reference = `cm_wdl_${uid}_${Date.now()}`;
 
       // Debit Crowns atomically
@@ -214,10 +222,19 @@ export const walletController = {
           "refund",
           "Withdrawal transfer failed — Crowns refunded",
         );
-        await db.collection("transactions").doc(reference).update({
-          status: "failed",
-          completedAt: new Date().toISOString(),
-        }).catch(() => {});
+        await db
+          .collection("transactions")
+          .doc(reference)
+          .update({
+            status: "failed",
+            completedAt: new Date().toISOString(),
+          })
+          .catch((updateErr: unknown) =>
+            logger.warn("Failed to mark refunded withdrawal as failed", {
+              reference,
+              error: errorMessage(updateErr),
+            })
+          );
         throw transferErr;
       }
 
@@ -241,8 +258,8 @@ export const walletController = {
           withdrawalFeePercent,
         }),
       );
-    } catch (err: any) {
-      logger.error("InitiateWithdrawal error", { error: err.message });
+    } catch (err: unknown) {
+      logger.error("InitiateWithdrawal error", { error: errorMessage(err) });
       if (err instanceof AppError) {
         res.status(err.statusCode).json(error(err.message));
         return;
@@ -253,24 +270,24 @@ export const walletController = {
 
   async getTransactions(req: Request, res: Response): Promise<void> {
     try {
-      const uid = (req as any).user.uid;
-      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const uid = req.user!.uid;
+      const page = Math.max(1, parseInt(String(req.query.page ?? ""), 10) || 1);
       const limit = Math.min(
         50,
-        Math.max(1, parseInt(req.query.limit as string) || 20),
+        Math.max(1, parseInt(String(req.query.limit ?? ""), 10) || 20),
       );
 
       const result = await walletService.getTransactions(uid, page, limit);
       res.json(success({ ...result, page, limit }));
-    } catch (err: any) {
-      logger.error("GetTransactions error", { error: err.message });
+    } catch (err: unknown) {
+      logger.error("GetTransactions error", { error: errorMessage(err) });
       res.status(500).json(error("Failed to fetch transactions"));
     }
   },
 
   async saveBankAccount(req: Request, res: Response): Promise<void> {
     try {
-      const uid = (req as any).user.uid;
+      const uid = req.user!.uid;
       const { bankCode, accountNumber } = req.body;
 
       // Resolve account name via Flutterwave
@@ -284,14 +301,14 @@ export const walletController = {
         bankCode,
         accountNumber,
         accountName,
-        bankName: bankCode, // Will be overridden with display name from frontend
+        bankName: bankCode,
       };
 
       await db.collection("users").doc(uid).update({ bankAccount });
 
       res.json(success({ bankAccount }));
-    } catch (err: any) {
-      logger.error("SaveBankAccount error", { error: err.message });
+    } catch (err: unknown) {
+      logger.error("SaveBankAccount error", { error: errorMessage(err) });
       if (err instanceof AppError) {
         res.status(err.statusCode).json(error(err.message));
         return;
@@ -302,33 +319,33 @@ export const walletController = {
 
   async getBanks(req: Request, res: Response): Promise<void> {
     try {
-      const country = (req.query.country as string) || 'NG';
+      const country = String(req.query.country || "NG").slice(0, 8);
       const banks = await flutterwaveService.getBanks(country);
       res.json(success({ banks }));
-    } catch (err: any) {
-      logger.error("GetBanks error", { error: err.message });
+    } catch (err: unknown) {
+      logger.error("GetBanks error", { error: errorMessage(err) });
       res.status(500).json(error("Failed to fetch banks"));
     }
   },
 
   async getExchangeRate(req: Request, res: Response): Promise<void> {
     try {
-      const currency = (req.query.currency as string) || 'NGN';
+      const currency = String(req.query.currency || "NGN").slice(0, 8);
       const rate = await flutterwaveService.getExchangeRate(currency);
       if (rate) {
         res.json(success({ rate }));
       } else {
         res.status(400).json(error("Failed to fetch exchange rate"));
       }
-    } catch (err: any) {
-      logger.error("GetExchangeRate error", { error: err.message });
+    } catch (err: unknown) {
+      logger.error("GetExchangeRate error", { error: errorMessage(err) });
       res.status(500).json(error("Failed to fetch exchange rate"));
     }
   },
 
   async getBankAccount(req: Request, res: Response): Promise<void> {
     try {
-      const uid = (req as any).user.uid;
+      const uid = req.user!.uid;
       const userDoc = await db.collection("users").doc(uid).get();
 
       if (!userDoc.exists) {
@@ -338,8 +355,8 @@ export const walletController = {
 
       const bankAccount = userDoc.data()?.bankAccount ?? null;
       res.json(success({ bankAccount }));
-    } catch (err: any) {
-      logger.error("GetBankAccount error", { error: err.message });
+    } catch (err: unknown) {
+      logger.error("GetBankAccount error", { error: errorMessage(err) });
       res.status(500).json(error("Failed to fetch bank account"));
     }
   },
@@ -359,8 +376,8 @@ export const walletController = {
       );
 
       res.json(success({ accountName }));
-    } catch (err: any) {
-      logger.error("ResolveAccount error", { error: err.message });
+    } catch (err: unknown) {
+      logger.error("ResolveAccount error", { error: errorMessage(err) });
       if (err instanceof AppError) {
         res.status(err.statusCode).json(error(err.message));
         return;
@@ -371,7 +388,7 @@ export const walletController = {
 
   async verifyDeposit(req: Request, res: Response): Promise<void> {
     try {
-      const uid = (req as any).user.uid;
+      const uid = req.user!.uid;
       const { transaction_id, tx_ref } = req.body;
 
       if (!transaction_id || !tx_ref) {
@@ -422,14 +439,19 @@ export const walletController = {
           .collection("transactions")
           .doc(tx_ref)
           .update({ providerRef: String(verified.id) })
-          .catch(() => {});
+          .catch((updateErr: unknown) =>
+            logger.warn("Failed to persist providerRef on verified deposit", {
+              tx_ref,
+              error: errorMessage(updateErr),
+            })
+          );
         res.json(success({ message: "Deposit verified and credited", newBalance }));
       } else {
         res.status(400).json(error("Payment verification failed"));
       }
-    } catch (err: any) {
-      logger.error('VerifyDeposit error', { error: err.message });
-      res.status(500).json(error('Verification failed'));
+    } catch (err: unknown) {
+      logger.error("VerifyDeposit error", { error: errorMessage(err) });
+      res.status(500).json(error("Verification failed"));
     }
   }
 };

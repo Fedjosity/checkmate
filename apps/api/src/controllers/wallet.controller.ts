@@ -5,7 +5,7 @@ import { logger } from "../utils/logger";
 import { success, error } from "../utils/response";
 import { AppError } from "../utils/errors";
 import { CROWN_BUNDLES } from "@checkmate/shared-types";
-import { getCurrencyForCountry } from "../services/exchangeRate.service";
+import { getCurrencyForCountry, convertUSDToLocal } from "../services/exchangeRate.service";
 import * as walletService from "../services/wallet.service";
 import * as flutterwaveService from "../services/flutterwave.service";
 
@@ -110,6 +110,7 @@ export const walletController = {
 
       // Generate unique tx reference
       const txRef = `cm_deposit_${uid}_${Date.now()}`;
+      const expectedAmount = Number(convertUSDToLocal(priceWithFeeUSD, currency).toFixed(2));
 
       // Create pending transaction in Firestore
       await db
@@ -120,6 +121,8 @@ export const walletController = {
           type: "crown_purchase",
           crownsAmount: crowns,
           usdAmount: Math.round(priceWithFeeUSD * 100),
+          currency,
+          expectedAmount,
           feePercent: purchaseFeePercent,
           status: "pending",
           provider: "flutterwave",
@@ -203,7 +206,7 @@ export const walletController = {
         });
         transferId = result.transferId;
       } catch (transferErr) {
-        // If transfer fails, refund the Crowns
+        // If transfer fails, refund the Crowns and mark withdrawal failed
         await walletService.creditWallet(
           uid,
           crowns,
@@ -211,6 +214,10 @@ export const walletController = {
           "refund",
           "Withdrawal transfer failed — Crowns refunded",
         );
+        await db.collection("transactions").doc(reference).update({
+          status: "failed",
+          completedAt: new Date().toISOString(),
+        }).catch(() => {});
         throw transferErr;
       }
 
@@ -389,24 +396,36 @@ export const walletController = {
         return;
       }
 
-      // Verify with Flutterwave natively
-      const response = await fetch(`https://api.flutterwave.com/v3/transactions/${transaction_id}/verify`, {
-        headers: {
-          Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`,
-        }
-      });
-      const data = await response.json();
+      if (txData.type !== "crown_purchase") {
+        res.status(400).json(error("Invalid transaction type"));
+        return;
+      }
+
+      // Verify with Flutterwave via shared service
+      const verified = await flutterwaveService.verifyFlutterwaveTransaction(transaction_id);
+      const expectedAmount =
+        typeof txData.expectedAmount === "number"
+          ? txData.expectedAmount
+          : Number(txData.usdAmount ?? 0) / 100;
+      const expectedCurrency = typeof txData.currency === "string" ? txData.currency : undefined;
 
       if (
-        data.status === 'success' && 
-        data.data.status === 'successful' && 
-        data.data.tx_ref === tx_ref && 
-        data.data.amount >= (txData.usdAmount / 100)
+        Number.isFinite(expectedAmount) &&
+        expectedAmount > 0 &&
+        verified.status === "successful" &&
+        verified.txRef === tx_ref &&
+        verified.amount + 0.01 >= expectedAmount &&
+        (expectedCurrency === undefined || verified.currency === expectedCurrency)
       ) {
         const newBalance = await walletService.creditCrownsFromDeposit(uid, tx_ref);
-        res.json(success({ message: 'Deposit verified and credited', newBalance }));
+        await db
+          .collection("transactions")
+          .doc(tx_ref)
+          .update({ providerRef: String(verified.id) })
+          .catch(() => {});
+        res.json(success({ message: "Deposit verified and credited", newBalance }));
       } else {
-        res.status(400).json(error('Payment verification failed'));
+        res.status(400).json(error("Payment verification failed"));
       }
     } catch (err: any) {
       logger.error('VerifyDeposit error', { error: err.message });

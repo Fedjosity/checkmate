@@ -12,6 +12,7 @@ export const joinLobby = async (req: Request, res: Response) => {
     let uid: string;
     let elo: number = 1200;
     let rank: any = rpToRank(0, false);
+    let escrowTxRef: string | undefined;
 
     if (isGuest) {
       if (mode === 'paid' || mode === 'competitive' || mode === 'online_pro') {
@@ -23,37 +24,53 @@ export const joinLobby = async (req: Request, res: Response) => {
       elo = guest.elo || 1200;
     } else {
       uid = (req as any).user.uid;
-      if (mode === 'paid') {
-        await escrowCrowns(uid, stakeAmountCrowns, `escrow_${uid}_${Date.now()}`);
-      }
-
-      const userDoc = await db.collection('users').doc(uid).get();
-      const userData = userDoc.data();
-      if (userData) {
-        const tc = resolveTimeControl(timeControlId);
-        const cat = tc ? tc.category : 'blitz';
-        elo = userData.elo?.[cat] ?? 1200;
-        const rp = userData.elo?.[`${cat}RP`] ?? 0;
-        rank = rpToRank(rp, userData.elo?.isTop500);
-      }
     }
 
-    if (matchmakingService.getEntry(uid)) {
+    if (!matchmakingService.markJoining(uid)) {
       res.status(409).json({ success: false, error: 'You are already in a matchmaking queue' });
       return;
     }
 
-    matchmakingService.addToQueue({
-      uid,
-      socketId: '',
-      mode,
-      timeControlId,
-      stakeAmountCrowns: mode === 'paid' ? stakeAmountCrowns : 0,
-      elo,
-      rank,
-      joinedAt: new Date(),
-      status: 'waiting',
-    });
+    let escrowed = false;
+    try {
+      if (!isGuest) {
+        const userDoc = await db.collection('users').doc(uid).get();
+        const userData = userDoc.data();
+        if (userData) {
+          const tc = resolveTimeControl(timeControlId);
+          const cat = tc ? tc.category : 'blitz';
+          elo = userData.elo?.[cat] ?? 1200;
+          const rp = userData.elo?.[`${cat}RP`] ?? 0;
+          rank = rpToRank(rp, userData.elo?.isTop500);
+        }
+
+        if (mode === 'paid') {
+          escrowTxRef = `escrow_${uid}_${Date.now()}`;
+          await escrowCrowns(uid, stakeAmountCrowns, escrowTxRef);
+          escrowed = true;
+        }
+      }
+
+      matchmakingService.addToQueue({
+        uid,
+        socketId: '',
+        mode,
+        timeControlId,
+        stakeAmountCrowns: mode === 'paid' ? stakeAmountCrowns : 0,
+        escrowTxRef,
+        elo,
+        rank,
+        joinedAt: new Date(),
+        status: 'waiting',
+      });
+    } catch (joinErr) {
+      if (escrowed && escrowTxRef && stakeAmountCrowns > 0) {
+        await releaseEscrow(uid, stakeAmountCrowns, `release_${escrowTxRef}`).catch(() => {});
+      }
+      throw joinErr;
+    } finally {
+      matchmakingService.clearJoining(uid);
+    }
 
     res.json({ success: true, data: { queued: true, queuePosition: matchmakingService.getAllEntries().length } });
   } catch (error: any) {
@@ -67,8 +84,9 @@ export const leaveLobby = async (req: Request, res: Response) => {
     const uid = isGuest ? (req as any).guestUser.guestId : (req as any).user.uid;
     const entry = matchmakingService.removeFromQueue(uid);
 
-    if (entry && entry.stakeAmountCrowns > 0 && !isGuest) {
-      await releaseEscrow(uid, entry.stakeAmountCrowns);
+    if (entry && entry.status === 'waiting' && entry.stakeAmountCrowns > 0 && !isGuest) {
+      const releaseRef = `release_${entry.escrowTxRef ?? `${uid}_${entry.joinedAt.getTime()}`}`;
+      await releaseEscrow(uid, entry.stakeAmountCrowns, releaseRef);
     }
 
     res.json({ success: true, data: { left: true, crownsReturned: entry?.stakeAmountCrowns ?? 0 } });

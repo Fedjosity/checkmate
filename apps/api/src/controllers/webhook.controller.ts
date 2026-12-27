@@ -3,6 +3,7 @@ import { logger } from "../utils/logger";
 import { db } from "../config/firebase.config";
 import { getIO } from "../socket";
 import * as walletService from "../services/wallet.service";
+import * as flutterwaveService from "../services/flutterwave.service";
 import { env } from "../config/env.config";
 import { verifyDiditWebhookSignature } from "../services/didit.service";
 import { emailService } from "../services/email/email.service";
@@ -11,13 +12,12 @@ import { renderEmailTemplate } from "../utils/templateLoader";
 export const webhookController = {
   async handleDidit(req: Request, res: Response): Promise<void> {
     try {
-      const signature = req.headers['x-signature-v2'] as string;
-      const payload = JSON.stringify(req.body);
+      const signature = req.headers['x-signature-v2'] as string | undefined;
+      const timestamp = req.headers['x-timestamp'] as string | undefined;
+      const rawPayload = req.rawBody ?? JSON.stringify(req.body);
 
-      console.log('DIDIT WEBHOOK RECEIVED:', JSON.stringify(req.body, null, 2));
-      
-      if (signature && !verifyDiditWebhookSignature(payload, signature)) {
-        logger.warn('Invalid Didit webhook signature');
+      if (!verifyDiditWebhookSignature(rawPayload, signature, timestamp)) {
+        logger.warn('Rejected Didit webhook: invalid or missing signature/timestamp');
         res.status(401).send('Invalid signature');
         return;
       }
@@ -122,10 +122,10 @@ export const webhookController = {
   },
 
   async handleFlutterwave(req: Request, res: Response): Promise<void> {
-    // Verify signature
-    const signature = req.headers["verif-hash"] as string;
-    if (!signature || signature !== env.FLW_WEBHOOK_SECRET) {
-      logger.warn("Webhook signature mismatch");
+    // Timing-safe verification of Flutterwave v3 verif-hash header (fail-closed)
+    const signature = req.headers["verif-hash"] as string | undefined;
+    if (!flutterwaveService.verifyFlutterwaveVerifHash(signature)) {
+      logger.warn("Flutterwave webhook signature mismatch");
       res.status(401).send("Unauthorized");
       return;
     }
@@ -135,9 +135,6 @@ export const webhookController = {
 
     // Process asynchronously
     try {
-      console.log('WEBHOOK RECEIVED:', JSON.stringify(req.body, null, 2));
-      require('fs').appendFileSync('webhook_logs.json', JSON.stringify(req.body) + '\n');
-      
       const { event, data } = req.body;
 
       // V3 Webhook
@@ -150,15 +147,21 @@ export const webhookController = {
       } else if (event === "transfer.completed") {
         await handleTransferCompleted(data);
       }
-    } catch (err: any) {
-      logger.error("Webhook processing error", { error: err.message });
+    } catch (err: unknown) {
+      logger.error("Webhook processing error", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   },
 };
 
-async function handleChargeCompleted(data: any): Promise<void> {
+async function handleChargeCompleted(data: {
+  tx_ref?: string;
+  id?: string | number;
+  status?: string;
+}): Promise<void> {
   const txRef = data.tx_ref;
-  if (!txRef) return;
+  if (!txRef || !data.id) return;
 
   const txDoc = await db.collection("transactions").doc(txRef).get();
   if (!txDoc.exists) {
@@ -168,16 +171,48 @@ async function handleChargeCompleted(data: any): Promise<void> {
 
   const txData = txDoc.data()!;
 
-  // Idempotency — skip if already complete
+  // Idempotency & type check — skip if already complete or not a deposit
   if (txData.status === "complete") {
     logger.info("Webhook: duplicate charge event, skipping", { txRef });
+    return;
+  }
+  if (txData.type !== "crown_purchase") {
+    logger.warn("Webhook: unexpected transaction type for charge.completed", { txRef, type: txData.type });
+    return;
+  }
+
+  // Re-verify directly with Flutterwave before crediting Crowns
+  const verified = await flutterwaveService.verifyFlutterwaveTransaction(data.id);
+  const expectedAmount =
+    typeof txData.expectedAmount === "number"
+      ? txData.expectedAmount
+      : Number(txData.usdAmount ?? 0) / 100;
+  const expectedCurrency = typeof txData.currency === "string" ? txData.currency : undefined;
+
+  if (
+    !Number.isFinite(expectedAmount) ||
+    expectedAmount <= 0 ||
+    verified.status !== "successful" ||
+    verified.txRef !== txRef ||
+    verified.amount + 0.01 < expectedAmount ||
+    (expectedCurrency !== undefined && verified.currency !== expectedCurrency)
+  ) {
+    logger.warn("Webhook: Flutterwave re-verification mismatch — refusing credit", {
+      txRef,
+      verifiedStatus: verified.status,
+      verifiedTxRef: verified.txRef,
+      verifiedAmount: verified.amount,
+      expectedAmount,
+      verifiedCurrency: verified.currency,
+      expectedCurrency,
+    });
     return;
   }
 
   const uid = txData.uid;
   const crowns = txData.crownsAmount;
 
-  // Credit the Crowns
+  // Credit the Crowns atomically
   const newBalance = await walletService.creditCrownsFromDeposit(uid, txRef);
 
   // Update provider ref
@@ -185,7 +220,7 @@ async function handleChargeCompleted(data: any): Promise<void> {
     .collection("transactions")
     .doc(txRef)
     .update({
-      providerRef: data.id?.toString() ?? null,
+      providerRef: String(verified.id),
     });
 
   // Emit socket event
@@ -213,6 +248,10 @@ async function handleTransferCompleted(data: any): Promise<void> {
   }
 
   const txData = txDoc.data()!;
+  if (txData.status === "complete" || txData.status === "failed") {
+    logger.info("Webhook: duplicate transfer event, skipping", { reference, status: txData.status });
+    return;
+  }
   const uid = txData.uid;
 
   if (data.status === "SUCCESSFUL") {

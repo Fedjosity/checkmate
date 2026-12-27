@@ -6,6 +6,7 @@ export interface QueueEntry {
   mode: 'friendly' | 'competitive' | 'paid' | 'play_online' | 'online_pro';
   timeControlId: string;
   stakeAmountCrowns: number;
+  escrowTxRef?: string;
   elo: number;
   rank: Rank;
   joinedAt: Date;
@@ -13,6 +14,19 @@ export interface QueueEntry {
 }
 
 const queue = new Map<string, QueueEntry>();
+const joiningUids = new Set<string>();
+
+export const markJoining = (uid: string): boolean => {
+  if (joiningUids.has(uid) || queue.has(uid)) {
+    return false;
+  }
+  joiningUids.add(uid);
+  return true;
+};
+
+export const clearJoining = (uid: string): void => {
+  joiningUids.delete(uid);
+};
 
 export const addToQueue = (entry: QueueEntry): void => {
   queue.set(entry.uid, entry);
@@ -77,6 +91,8 @@ export const getEntry = (uid: string): QueueEntry | undefined => {
 };
 
 export const matchmakingService = {
+  markJoining,
+  clearJoining,
   addToQueue,
   removeFromQueue,
   getQueueDepth,

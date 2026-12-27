@@ -1,46 +1,74 @@
 # CheckMate — Master Agent & Engineering Constitution (`AGENTS.md`)
 
-All AI agents, subagents, and automated reviewers (`code-reviewer`) working in this repository MUST follow this document, [`docs/CODE_STANDARDS.md`](docs/CODE_STANDARDS.md), and the stack rules in `.agents/rules/`.
+Real-money competitive chess platform (`100 Crowns = $1.00 USD`). A bug here can lose players' money.
+Read this and [`docs/CODE_STANDARDS.md`](docs/CODE_STANDARDS.md) (plus matching skills in `.agents/skills/`) before making changes.
 
 ---
 
-## 1. Repository & Stack Map
+## 1. Stack & Workspace Map
 
 | Workspace | Stack | Ownership |
 | :--- | :--- | :--- |
-| `packages/shared-types` | TypeScript | Single source of truth for all domain types, ELO/Rank engine (`rpToRank`, `getRankProgress`), time controls, and API/Socket payload contracts. |
-| `apps/api` | Node.js, Express 5, Socket.IO, Redis (`ioredis`), Firebase Admin (Firestore), Zod, Stockfish, Flutterwave, Didit, Resend | Authoritative game engine, matchmaking, tournament escrow/brackets, wallet ledger, webhooks, and REST/WS APIs. |
-| `apps/web` | Next.js 14 (App Router), React 18, Tailwind CSS, TanStack React Query, Zustand, `react-chessboard`, Firebase Web Auth | Game-first client UI ("Grandmaster Noir" brand: `#0D1017` obsidian, `#C9A84C` antique gold, `Space Grotesk` + `JetBrains Mono`). |
+| `packages/shared-types` | TypeScript | Single source of truth for domain types, Zod contracts, ELO/Rank engine (`rpToRank`, `getRankProgress`), time controls, tournament payout math (`calculateTournamentPayouts`), and API/Socket payloads. |
+| `apps/api` | Node.js, Express 5, Socket.IO, Redis (`ioredis`), Firebase Admin (Firestore), Zod, Stockfish, Flutterwave, Didit, Resend | Authoritative chess engine, matchmaking, tournament escrow/brackets, wallet ledger, webhooks, and REST/WS APIs. |
+| `apps/web` | Next.js (App Router), React 18, Tailwind CSS, TanStack React Query, Zustand, `react-chessboard`, Firebase Web Auth | Game-first Grandmaster Noir UI (`#101216` rail, `#161920` canvas, `#1E222B` tiles, `#C9A84C` Antique Gold + `#8E732F` 3D lip, `Space Grotesk` + `JetBrains Mono`). |
 
 ---
 
 ## 2. Non-Negotiable Business & Financial Invariants
 
-1. **Currency:** `100 Crowns = $1.00 USD` (always store and compute in integer Crowns or integer cents—never floating-point currency math).
-2. **Fee Structure (env-configurable, never hardcoded in UI or business logic):**
+1. **Currency:** `100 Crowns = $1.00 USD` (integer Crowns or integer cents only — never floating-point money math).
+2. **Fee Structure (env-configurable in `apps/api/src/config/env.config.ts`, never hardcoded):**
    - **1v1 PvP Match Rake:** `0%` (winner receives 100% of the wager pot).
    - **Crown Purchase Fee:** `2%` (`CROWN_PURCHASE_FEE_PERCENT`).
    - **Withdrawal / Payout Fee:** `8%` (`WITHDRAWAL_FEE_PERCENT`).
-   - **Paid Tournament Entry Platform Fee:** `5%` (`TOURNAMENT_PLATFORM_FEE_PERCENT` — add to `env.config.ts` when building tournaments) deducted from the entry pool at settlement.
-   - **Max Organizer Cut:** Env-configurable cap (`MAX_ORGANIZER_CUT_PERCENT`, default `15%`).
+   - **Paid Tournament Entry Platform Fee:** `5%` (`TOURNAMENT_PLATFORM_FEE_PERCENT`).
+   - **Max Organizer Cut:** `15%` cap (`MAX_ORGANIZER_CUT_PERCENT`).
 3. **Tournament Engine (v1 Scope):**
-   - Format: **Single-Elimination Knockout** (power-of-2 brackets: 8, 16, 32, 64).
-   - Funding Modes: **Player-Funded (Entry Fee)**, **Organizer-Funded (Sponsored / Freeroll)**, and **Official CheckMate Tournaments** (`isOfficial: true`).
-   - **Strict Escrow:** Entry fees and sponsored pots lock in server-managed Tournament Escrow. Organizers never hold prize funds. Payouts (1st/2nd/3rd prizes, capped organizer cut, 5% platform fee) settle atomically via server transaction upon tournament completion.
-   - **Anti-Abuse:** Auto-cancel and 100% refund if minimum players are not met; organizers cannot play in their own paid tournaments; high-tier organizer limits require Didit KYC verification.
-4. **KYC (Didit):** Reuse unexpired/unabandoned `kycSessionUrl`; clear it only on `Expired`/`Abandoned` webhook, 7-day fallback expiry, or `failed` status.
+   - **Single-Elimination Knockout** (`8, 16, 32, 64`), supporting **Player-Funded**, **Organizer-Funded (Sponsored / Freeroll)**, and **Official** (`isOfficial: true`).
+   - **Strict Server Escrow:** Organizers never hold prize funds; payouts settle atomically on completion (`sum(payouts) + organizerCut + platformFee === totalEscrowPot`).
+   - **Anti-Abuse:** Auto-cancel + 100% repeat-safe batch refund if minimum players are not met; organizers cannot join their own paid/prize tournaments; high-tier organizer limits require Didit KYC.
+4. **KYC (Didit):** Reuse unexpired/unabandoned `kycSessionUrl`; clear only on `Expired`/`Abandoned` webhook, 7-day fallback expiry, or `failed` status.
 
 ---
 
-## 3. Mandatory Skill Routing
+## 3. Working Rules (Before Writing Code / Always / Ask First / Never)
 
-Before starting work in any area below, read the matching skill file:
+### Before writing code
+1. Search the repo for an existing function, type, schema, or component that already does the job.
+2. Extend what exists instead of writing a second version.
+3. If the same **rule** is needed in two places, move it to one shared home and update all callers.
+4. For non-trivial changes, state your plan and the files you will touch first.
+
+### Always
+- Change balances only inside a Firestore `db.runTransaction` together with an append-only ledger entry — never run emails, socket emits, or external HTTP calls inside a transaction callback.
+- Keep the server 100% authoritative for moves, clocks, results, and payouts.
+- Validate every boundary input (HTTP, webhooks, sockets) with Zod and derive `uid` strictly from the verified Firebase token.
+- Make every money operation idempotent via deterministic Firestore document IDs created inside the transaction.
+- Add or update tests for every bug fix and every money or game-engine change.
+
+### Ask first
+- Changing fees, payout splits, ledger/game data shapes, Firestore security rules, or auth architecture.
+- Adding a new dependency or a new workspace package.
+- Data migrations, production deploys, or major framework upgrades (e.g., Next.js 14 → 15/16).
+
+### Never
+- Introduce `any`, `@ts-ignore`, `@ts-expect-error`, empty `catch {}`, or `console.log` in production paths.
+- Disable, skip, or weaken a test to make it pass.
+- Commit secrets or log tokens, webhook secrets, bank details, or KYC PII.
+- Touch production data or run production deploys without explicit user approval.
+
+---
+
+## 4. Mandatory Skill Routing
+
+Read the matching skill file before starting work in that area:
 
 | Task Area | Required Skill / Rule |
 | :--- | :--- |
 | Any code change (architecture, types, layering) | `.agents/skills/checkmate-code-standards/SKILL.md` + `docs/CODE_STANDARDS.md` |
 | Auth, wallet, escrow, tournaments, webhooks, KYC | `.agents/skills/checkmate-security-financial-audit/SKILL.md` |
-| Writing or running tests, concurrency & QA checks | `.agents/skills/checkmate-qa-testing/SKILL.md` + `.agents/rules/testing.md` |
+| Writing or running tests, concurrency & QA | `.agents/skills/checkmate-qa-testing/SKILL.md` + `.agents/rules/testing.md` |
 | Firestore queries, Redis caching, Socket.IO, Next.js perf | `.agents/skills/checkmate-scale-performance/SKILL.md` + `.agents/rules/firebase-firestore.md` |
 | UI design, layout, animations | `.agents/skills/ui-ux-pro-max/SKILL.md` + `ux-motion` |
 | Next.js pages/components | `.agents/rules/next-js.md` |
@@ -48,21 +76,22 @@ Before starting work in any area below, read the matching skill file:
 
 ---
 
-## 4. Mandatory `code-reviewer` Subagent Workflow (QA + Security + Standards)
+## 5. Mandatory `code-reviewer` Subagent & Verification Gate
 
-After **every** feature, bugfix, or refactor, before declaring the task complete:
+Before declaring **any** coding task complete:
 
-1. **Invoke the `code-reviewer` subagent** (via `invoke_subagent`) with:
-   - The exact list of created/modified files.
-   - Instruction to audit against CheckMate's **4 mandatory pillars**:
-     1. **Code Standards & Monorepo Hygiene** (`.agents/skills/checkmate-code-standards/SKILL.md`)
-     2. **Security & Financial Integrity** (`.agents/skills/checkmate-security-financial-audit/SKILL.md`)
-     3. **Scale & Cost Guardrails** (`.agents/skills/checkmate-scale-performance/SKILL.md`)
-     4. **QA & Edge-Case Verification** (`.agents/skills/checkmate-qa-testing/SKILL.md`)
+1. **Invoke the independent `code-reviewer` subagent** (`invoke_subagent`) on all created/modified files to audit against CheckMate's 4 pillars:
+   - Code Standards & Monorepo Hygiene
+   - Security & Financial Integrity
+   - Scale & Cost Guardrails
+   - QA & Edge-Case Verification
 2. **Auto-fix all Critical and High findings** before finishing.
-3. **Run static verification & relevant tests:**
-   - Shared types (if touched): `pnpm --filter @checkmate/shared-types build`
-   - API typecheck: `pnpm --filter @checkmate/api typecheck`
-   - Web typecheck & lint: `pnpm --filter @checkmate/web typecheck` and `pnpm --filter @checkmate/web lint`
-   - Relevant API simulation/test scripts (e.g., `pnpm --filter @checkmate/api test:profile`, `test:phase-b`, `test:phase-c`, `test:phase-d`).
-4. Include a concise **CodeRabbit-AGY Review Summary** in the final response.
+3. **Run static verification & relevant tests from repo root:**
+   ```bash
+   pnpm --filter @checkmate/shared-types build   # if shared-types changed
+   pnpm --filter @checkmate/api typecheck
+   pnpm --filter @checkmate/web typecheck
+   pnpm --filter @checkmate/web lint
+   pnpm --filter @checkmate/api <test-script>    # relevant test:* scripts
+   ```
+4. Report what changed, what was run, the results, anything not verified, and a concise **CodeRabbit-AGY Review Summary**.

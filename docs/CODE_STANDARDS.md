@@ -1,83 +1,130 @@
 # CheckMate Code & Architecture Standards
 
-These standards ensure CheckMate remains clean, secure, consistent, and capable of serving **thousands of concurrent players on minimal server and Firestore cost**.
+Goal: clean, safe, readable code that serves **thousands of concurrent players cheaply**.
+**MUST** = never skip. **SHOULD** = skip only with a written reason.
 
 ---
 
-## 1. Monorepo & Type Safety Rules
+## 1. One Rule, One Home (MUST)
 
-1. **Single Source of Truth for Types:** All shared domain models (`User`, `PublicUser`, `Game`, `Tournament`, `Wallet`, `Transaction`, `LeaderboardEntry`, `Rank`, Socket event payloads) live in `packages/shared-types/src/`. Do not redefine duplicate domain interfaces in `apps/web` or `apps/api`.
-2. **Zero `any` in New Code:** Never use `any`, `Record<string, any>`, `@ts-ignore`, or `@ts-expect-error` to silence compiler errors. Use explicit types, `unknown` + Zod parsing, or shared types.
-3. **Runtime Validation at Every Boundary:** Validate all HTTP request bodies/params/queries, Webhook payloads, and Socket.IO event payloads with **Zod** schemas before touching services or databases. Never pass raw `req.body` into Firestore `.set()` or `.update()` (prevents mass-assignment attacks).
-4. **Build Shared Types First:** Whenever `packages/shared-types` changes, run `pnpm --filter @checkmate/shared-types build` before typechecking `apps/api` or `apps/web`.
+Changing a business or technical rule should mean changing **one place**.
 
----
+| Responsibility | Single Authoritative Home |
+| :--- | :--- |
+| Domain types, Zod-inferred contracts, ELO/Rank math, time controls, tournament payout math, socket event names | `packages/shared-types` *(extract `packages/money` or `packages/game-rules` only when a second runtime consumer justifies it)* |
+| Crown balance changes & append-only ledger | `apps/api` ledger/wallet/tournament services inside `db.runTransaction` |
+| Secrets, fees, limits, and environment values | `apps/api/src/config/env.config.ts` (validated at startup) |
+| Errors and API response envelope | `AppError`, `success()`, `error()` |
+| Web UI primitives & Grandmaster Noir tokens | `apps/web/components/ui/`, `apps/web/app/globals.css`, `tailwind.config.ts` |
 
-## 2. Backend Architecture (`apps/api` — Express 5 + Socket.IO)
-
-1. **Strict Layering:**
-   - `routes/*.routes.ts`: Route paths, auth middleware, rate limiters, and Zod validation middleware only. Zero business logic.
-   - `controllers/*.controller.ts`: Thin HTTP adapters (< ~200 lines per file where practical; extract helpers to `services/` or `utils/`). Extract `uid` strictly from `req.user.uid` (never from `req.body` or `req.params` for ownership).
-   - `services/*.service.ts`: Reusable business logic, state machines, and Firestore/Redis data access.
-2. **Centralized Config & Fees:** Read all fees, URLs, and secrets from `src/config/env.config.ts` (validated at startup). Never hardcode fee percentages (`2%`, `5%`, `8%`) or external URLs across controllers.
-3. **Consistent Error Handling:** Throw `AppError(message, statusCode)` from services; handle via centralized error responses (`success()` / `error()` helpers). Never swallow errors in empty `catch {}` blocks; never leak stack traces, tokens, or internal paths to clients.
-4. **Logging Hygiene:** Use `logger` (Winston), never `console.log` in production paths. Never log tokens, webhook secrets, bank account numbers, KYC PII, or full authorization headers.
-
----
-
-## 3. Financial Ledger, Escrow & Tournament Invariants
-
-1. **Atomic Transactions Only:** Every Crown balance change (1v1 wager lock/payout, deposit credit, two-phase withdrawal debit/refund, tournament entry lock, tournament refund, tournament settlement) MUST execute inside a Firestore `db.runTransaction(...)` checking `availableBalance >= amount` inside the transaction—never check balance outside a transaction and update afterward. For bulk tournament cancellations (up to 64 entrants), transition the tournament to `CANCELLING`/`CANCELLED` and run idempotent per-entrant (or small-batch) refund transactions keyed by `${tournamentId}_${uid}_refund` to avoid single-transaction write contention, while keeping final top-3 + organizer + platform settlement in a single atomic transaction.
-2. **Durable Idempotency Keys:** Every financial endpoint and webhook handler must be idempotent:
-   - Use Redis `SET idemp:<key> <val> NX EX 86400` as a fast-path duplicate guard, AND always enforce deterministic Firestore document IDs (e.g., `txRef`, `${tournamentId}_${uid}`, `${tournamentId}_${uid}_refund`, `webhookEventId`) inside `db.runTransaction` so Redis restarts or evictions can never allow double-spends or double-credits.
-3. **Append-Only Ledger:** Never overwrite or delete transaction history. Record every movement as an immutable document with `type`, `crownsAmount`, `status`, `referenceId`, `createdAt`, and `completedAt`.
-4. **Integer Math Only:** Compute platform cuts (`5%` tournament entry, `8%` withdrawal, `2%` purchase) and prize splits using integer `Math.floor` / remainder-safe rounding so `sum(payouts) + organizerCut + platformFee === totalEscrowPot` with zero Crown creation or loss.
-5. **Tournament State Machine:** Enforce strict transitions:
-   `DRAFT -> REGISTRATION_OPEN -> LOCKED -> IN_PROGRESS -> SETTLING -> COMPLETED` (or `CANCELLED` with 100% escrow refund). Reject entries, withdrawals, or payouts outside their permitted state.
-6. **Webhook & Payment Verification:** Verify Didit `x-signature` HMAC-SHA256 on the captured raw request body (using `crypto.timingSafeEqual`) and Flutterwave `verif-hash` using `crypto.timingSafeEqual`, AND always re-verify Flutterwave deposits server-side via `/transactions/:id/verify` (`status`, `amount`, `currency`) before crediting Crowns. Fail closed if webhook secrets are missing in production.
+- Prefer `type X = z.infer<typeof XSchema>` when a Zod schema defines a payload; never hand-write duplicate types that repeat a schema.
+- Search before writing. Extend what exists instead of writing a second version.
+- Share code when it is the **same rule**, not just similar-looking lines. If two things change for different reasons, keep them apart.
+- No "flexible" helpers full of boolean flags. No layer or package with no current user.
+- Build `packages/shared-types` first (`pnpm --filter @checkmate/shared-types build`) whenever shared code changes.
 
 ---
 
-## 4. Low-Cost, High-Scale Architecture (Redis + Firestore + Socket.IO)
+## 2. Readable Code & Type Safety (SHOULD / MUST)
 
-To serve thousands of concurrent users cheaply on a small Node instance:
-
-1. **Hot State in Redis, Cold State in Firestore:**
-   - Keep live chess boards, clocks, matchmaking queues, presence, active tournament brackets, and rate-limit counters in **Redis**.
-   - Flush to **Firestore** only on lifecycle boundaries (match created, match completed, tournament created/settled, wallet transaction).
-2. **Zero Unbounded Firestore Reads:**
-   - Never call `.collection('...').get()` without a strict `.limit()` or pagination cursor.
-   - Cache public high-read endpoints (leaderboards, active tournament lists, public profiles) in **Redis** with short TTLs (30s–60s) + random **TTL jitter** (5–15s) to prevent thundering herds.
-   - Use `.select(...)` field projections when only a subset of fields is needed.
-3. **No Sequential Hotspots:** Use random UUIDs / Firestore auto-IDs for transactions, games, and ledger entries.
-4. **Socket.IO Memory & Concurrency Discipline:**
-   - Authenticate every socket in `io.use(...)` middleware before joining rooms.
-   - Always clean up custom Maps/timers/listeners inside `socket.on('disconnect')`.
-   - Rate-limit high-frequency socket events (`move`, `chat`, `rematch`, `join_queue`) per socket.
-   - Emit lean plain objects (DTOs), never raw Firestore snapshots or circular structures.
-   - Disable `perMessageDeflate` under high concurrency if RSS memory grows due to `zlib` fragmentation.
-   - Prepare for horizontal scaling with `@socket.io/redis-adapter` (two separate pub/sub Redis clients).
+- Names say what the thing does: `lockWagerForMatch`, not `handleData`.
+- One job per function. Return early instead of deep nesting.
+- Files stay under ~250 lines where practical; split by responsibility, not just to hit a number.
+- Named constants instead of magic numbers. Comments explain **why**, not what.
+- Delete dead and commented-out code.
+- **MUST:** TypeScript `strict` enabled (plan enabling `noUncheckedIndexedAccess` cleanly per package). Zero `any`, `Record<string, any>`, `@ts-ignore`, or `@ts-expect-error` in new/refactored code — use `unknown` then narrow or parse with Zod.
 
 ---
 
-## 5. Frontend Architecture (`apps/web` — Next.js 14 App Router)
+## 3. Backend (`apps/api` — Express 5 + Socket.IO)
 
-1. **Server Components by Default:** Keep `"use client"` pushed down to interactive leaf components. Never expose admin credentials or server-only env vars to client components.
-2. **Data Fetching & State:**
-   - Use **TanStack React Query** (`useQuery` / `useMutation`) for server data and mutations. Avoid raw `fetch()`/`axios` inside `useEffect` when a React Query hook fits.
-   - Use **Zustand** only for client session (`auth.store`), UI shell (`ui.store`), and live WebSocket board state (`game.store`). Do not duplicate server data in Zustand.
-3. **Resilient UI States:** Every async page/widget must handle **Loading** (skeleton), **Error** (actionable retry), **Empty**, and **Unauthenticated** states cleanly—never leave blank screens or infinite skeletons.
-4. **Component Discipline:** Keep components focused (< ~250 lines). Reuse UI primitives in `components/ui/` and brand tokens (`#0D1017`, `#C9A84C`). Ensure mobile responsiveness (`360px` width without horizontal overflow) and accessible touch targets (`>= 44px`).
-5. **Navigation & Assets:** Use `next/link` and `next/navigation` (never raw `<a>` for internal routes). Use `next/image` where configured.
+- **Strict Layering:**
+  - `routes/*.routes.ts`: route paths, auth middleware, rate limiters, and Zod validation middleware only. Zero business logic.
+  - `controllers/*.controller.ts`: thin HTTP adapters. Express 5 forwards rejected async handlers to the global error handler, so avoid redundant `try/catch` boilerplate in controllers unless translating a specific error.
+  - `services/*.service.ts`: business logic, state machines, and Firestore/Redis data access.
+- **Validation & Auth (MUST):**
+  - Validate body, params, query, webhooks, and socket payloads with Zod. Reject or strip unknown fields; never pass raw `req.body` into Firestore `.set()` or `.update()`.
+  - Derive `uid` strictly from the verified Firebase token (`req.user.uid` / `socket.data.uid`), never from `req.body` or URL params. Verify ownership/role before acting.
+  - Admin actions require an explicit server-side role check and an audit record.
+- **Logging Hygiene (MUST):** Use `logger` (Winston), never `console.log` in production paths. Never log tokens, webhook secrets, bank account numbers, KYC PII, or full authorization headers.
 
 ---
 
-## 6. Testing & Verification Standards
+## 4. Money, Ledger & Tournament Escrow (MUST)
 
-1. **Test Critical Paths:** Every financial, matchmaking, PvP, or tournament change must cover: happy path, validation failure, unauthorized/IDOR attempt, duplicate/idempotent retry, and concurrent race condition (e.g., double-spend).
-2. **Pre-Completion Gate:**
-   - `pnpm --filter @checkmate/shared-types build` (if shared types changed)
-   - `pnpm --filter @checkmate/api typecheck`
-   - `pnpm --filter @checkmate/web typecheck`
-   - Relevant automated simulation/test suites (`pnpm --filter @checkmate/api test:*`)
-   - `code-reviewer` subagent sign-off with zero unresolved Critical/High issues.
+- **Atomic Transactions:** Every Crown balance change (1v1 wager lock/payout, deposit credit, two-phase withdrawal debit/refund, tournament entry, sponsor lock, refund, settlement) executes in one `db.runTransaction`: read, check `availableBalance >= amount`, then write balance **and** ledger entry together.
+- **Transaction Purity:** Firestore transaction callbacks can retry multiple times. **Never** send emails, emit Socket.IO events, or call external HTTP APIs (Flutterwave/Didit/Resend) inside `db.runTransaction`.
+- **Idempotency:** Each money operation uses a deterministic Firestore document ID (e.g., `txRef`, `${tournamentId}_${uid}_entry`, `${tournamentId}_${uid}_refund`, `webhookEventId`) created inside that same transaction. That Firestore record is the source of truth. Redis may cache a *completed* result, but must **never** mark a request as done before the Firestore transaction commits.
+- **Immutable Ledger:** Ledger entries never change. A withdrawal's lifecycle status lives on a separate operation document; each money movement or reversal writes a new append-only ledger entry.
+- **Integers Only:** All Crown amounts, fees (`0%` 1v1 rake, `2%` purchase, `5%` paid tournament entry, `8%` withdrawal, `<= 15%` organizer cut), and prize splits use integer math with explicit remainder rules. Assert and test `sum(payouts) + organizerCut + platformFee === totalEscrowPot`.
+- **Reconciliation:** Run periodic/daily reconciliation comparing ledger sums vs. user balances vs. Flutterwave settlements. Alert on any discrepancy; never auto-correct silently.
+- **Tournament State Machine:** `DRAFT -> REGISTRATION_OPEN -> LOCKED -> IN_PROGRESS -> SETTLING -> COMPLETED`. Cancellation transitions through `CANCELLING -> CANCELLED` with 100% refunds in small repeat-safe batches. Final podium + organizer + platform settlement runs in one atomic transaction.
+
+---
+
+## 5. Webhooks & KYC (MUST)
+
+- Capture and verify the **raw request body**. Compare secrets and HMAC signatures with `crypto.timingSafeEqual`. If a webhook secret is missing in production, fail closed (`401`/`403`).
+- **Flutterwave:** v3 sends the secret hash in `verif-hash`; v4 sends an HMAC in `flutterwave-signature` — match the API version in use. Before crediting Crowns, always re-verify server-side via Flutterwave's verify endpoint and match `status`, `amount`, `currency`, and `tx_ref` against **our own** pending record.
+- **Didit KYC:** Follow current Didit webhook signature verification (prefer `X-Signature-V2` and reject timestamps older than 5 minutes). Reuse unexpired/unabandoned `kycSessionUrl`; clear it only on `Expired`/`Abandoned` webhook, 7-day fallback expiry, or `failed` status.
+- Record processed webhook event IDs, respond quickly, and stay idempotent on retries and out-of-order deliveries.
+
+---
+
+## 6. Game Integrity (MUST)
+
+- The server validates every move (`chess.js`) and owns the clock, checkmate/timeout detection, and result. Clients only display.
+- Tag moves with match ID and move/ply number so duplicate and out-of-order socket events are safely ignored.
+- On reconnect, the server sends the full authoritative game state (Socket.IO does not guarantee delivery by default).
+- Live games must survive an API restart: persist active moves and clocks in Redis (with persistence enabled in production).
+- Enforce explicit rules for disconnects, abandonment, and unrecoverable state (when to forfeit vs. void and refund).
+- Settle each match exactly once, keyed deterministically by match ID.
+- Record move timestamps for fair-play/anti-cheat review (Stockfish evaluation / collusion flagging).
+
+---
+
+## 7. Cost & Scale (Redis + Firestore + Socket.IO)
+
+- **Hot State in Redis, Cold State in Firestore:** Keep live boards, clocks, matchmaking queues, presence, and rate-limit counters in Redis; write durable records to Firestore on lifecycle boundaries.
+- **Money Never Waits:** Financial ledger and escrow records write to Firestore immediately — never "flushed later."
+- **Bounded Queries:** Every Firestore list query has a `.limit()` (and cursor where paginated). Never read an entire collection.
+- **Cached Public Reads:** Cache high-read public endpoints (leaderboards, public tournament lists, public profiles) in Redis for `30–60s` with random jitter (`5–15s`) and version-key invalidation on mutations.
+- **IDs:** Use auto-IDs for high-volume records; deterministic IDs where idempotency requires them.
+- **Socket.IO Discipline:** Authenticate sockets in `io.use(...)` before joining rooms, rate-limit high-frequency events (`move`, `chat`, `rematch`), and clean up Maps/timers/listeners on `disconnect`. Multi-instance scaling requires `@socket.io/redis-adapter` (and sticky sessions if HTTP long-polling is enabled).
+- Load-test before claiming any capacity number.
+
+---
+
+## 8. Security & Platform Hygiene
+
+- **Firestore Security Rules:** Deny by default. Clients can **never** directly write balances, ledger entries, games, results, roles, or KYC status. Test security rules with the Firebase Emulator. *(Admin SDK bypasses rules, so `apps/api` must still enforce every auth/ownership check.)*
+- Commit `pnpm-lock.yaml` and keep dependencies patched.
+- Run on a supported Node.js LTS and supported Next.js version. **Note: Next.js 14 is past security-fix support — plan the upgrade to Next.js 15/16 as its own dedicated task.**
+
+---
+
+## 9. Frontend (`apps/web` — Next.js App Router)
+
+- Server Components by default; `"use client"` only on interactive leaves. Never expose server-only secrets to client code.
+- TanStack React Query (`useQuery` / `useMutation`) for server data; Zustand only for auth session (`auth.store`), UI shell (`ui.store`), and live WebSocket board state (`game.store`).
+- Every async view handles **Loading** (skeleton), **Error** (with Retry), **Empty**, and **Unauthenticated** states.
+- Works cleanly at `360px` mobile width with zero horizontal overflow and `>= 44px` touch targets. Use `next/link` and `next/image`.
+- Strictly follow CheckMate's **Grandmaster Noir** matte dark system (`#101216` rail, `#161920` canvas, `#1E222B` tiles, `#C9A84C` Antique Gold with `#8E732F` 3D lip on primary CTAs/active clocks).
+
+---
+
+## 10. Testing & Enforcement
+
+Rules checked by tools are followed far more reliably than rules agents only read.
+
+- **CI Gate (every PR):** install from lockfile (`--frozen-lockfile`), build `@checkmate/shared-types`, lint, typecheck, and run tests. Block merge on failure.
+- **Lint Enforcement:** Ban `any`, `console.log`, floating promises, and cross-layer imports. Periodically check for duplicate/dead code (`knip` / `jscpd`).
+- **Required Test Matrix for Money & Game Changes:** happy path, invalid input, wrong user/IDOR, idempotent retry, concurrent double-spend/race, and mid-flight failure.
+- Test Firestore transactions and security rules on the Firebase Emulator, and verify contention behavior in staging.
+- Require `code-reviewer` subagent pass with **zero open Critical or High findings**, plus human approval for money, auth, and security-rule changes.
+
+---
+
+## 11. Keeping This Useful
+
+When an agent or developer repeats a mistake, add a lint rule or automated test first; if that is not possible, add one clear line here. Delete outdated rules immediately.

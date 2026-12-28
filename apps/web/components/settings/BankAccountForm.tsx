@@ -1,15 +1,22 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
+import type { BankAccount } from "@checkmate/shared-types";
+import {
+  saveBankAccount,
+  getBankAccount,
+  getBanks,
+  resolveBankAccount,
+} from "@/lib/api/wallet";
+import { getApiErrorMessage } from "@/lib/api/client";
+import { useAuthStore } from "@/store/auth.store";
+import { toast } from "sonner";
 import { Input } from "../ui/Input";
 import { Button } from "../ui/Button";
-import { saveBankAccount, getBankAccount, getBanks, resolveBankAccount } from "@/lib/api/wallet";
-import { getApiErrorMessage } from "@/lib/api/client";
-import type { BankAccount } from "@checkmate/shared-types";
-import { toast } from "sonner";
 import { Skeleton } from "../ui/Skeleton";
 import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
@@ -20,18 +27,23 @@ const bankAccountSchema = z.object({
   bankCode: z.string().min(1, "Bank code is required"),
   accountNumber: z
     .string()
-    .min(3, "Account number must be at least 3 characters")
-    .max(30, "Account number must be at most 30 characters"),
+    .trim()
+    .regex(/^[a-zA-Z0-9-]{3,30}$/, "Account number must be 3–30 alphanumeric characters"),
 });
 
 type BankAccountFormValues = z.infer<typeof bankAccountSchema>;
 
+function maskAccountNumber(accountNumber: string | undefined | null): string {
+  if (!accountNumber || accountNumber.length <= 4) return accountNumber ?? "";
+  return `${"•".repeat(Math.min(6, accountNumber.length - 4))}${accountNumber.slice(-4)}`;
+}
+
 export function BankAccountForm() {
-  const [isLoading, setIsLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const { user, setUser } = useAuthStore();
+  const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
-  const [savedAccount, setSavedAccount] = useState<BankAccount | null>(null);
-  const [banks, setBanks] = useState<{ code: string; name: string }[]>([]);
   const [resolvedName, setResolvedName] = useState<string | null>(null);
 
   const {
@@ -41,83 +53,83 @@ export function BankAccountForm() {
     reset,
     control,
     getValues,
+    setValue,
   } = useForm<BankAccountFormValues>({
     resolver: zodResolver(bankAccountSchema),
     defaultValues: {
-      country: "Nigeria" // Default to Nigeria
-    }
+      country: "Nigeria",
+      bankCode: "",
+      accountNumber: "",
+    },
   });
 
   const watchCountry = useWatch({ control, name: "country" });
   const watchBankCode = useWatch({ control, name: "bankCode" });
   const watchAccountNumber = useWatch({ control, name: "accountNumber" });
 
-  // Clear resolved name if inputs change
+  const selectedCountryIso = useMemo(
+    () => COUNTRIES.find((c) => c.name === watchCountry)?.iso ?? "",
+    [watchCountry]
+  );
+
+  // Fetch saved bank account via React Query
+  const savedAccountQuery = useQuery({
+    queryKey: ["wallet", "bank-account", user?.uid],
+    queryFn: async () => {
+      const res = await getBankAccount();
+      return (res.data?.bankAccount ?? null) as BankAccount | null;
+    },
+    enabled: Boolean(user?.uid),
+  });
+
+  const savedAccount = savedAccountQuery.data ?? null;
+
+  // Fetch & cache bank list per country ISO
+  const banksQuery = useQuery({
+    queryKey: ["wallet", "banks", selectedCountryIso],
+    queryFn: async () => {
+      const res = await getBanks(selectedCountryIso);
+      const list = res.data?.banks ?? [];
+      return [...list].sort((a, b) => a.name.localeCompare(b.name));
+    },
+    enabled: Boolean(selectedCountryIso) && (!savedAccount || isEditing),
+    staleTime: 1000 * 60 * 30, // 30 minutes
+  });
+
+  const banks = banksQuery.data ?? [];
+
+  // Reset bankCode whenever the selected country changes
+  useEffect(() => {
+    setValue("bankCode", "");
+    setResolvedName(null);
+  }, [watchCountry, setValue]);
+
+  // Clear resolved name if bank or account number changes
   useEffect(() => {
     setResolvedName(null);
-  }, [watchCountry, watchBankCode, watchAccountNumber]);
-
-  // Load saved account on mount
-  useEffect(() => {
-    let cancelled = false;
-    async function fetchSaved() {
-      try {
-        const res = await getBankAccount();
-        if (!cancelled && res.data?.bankAccount) {
-          setSavedAccount(res.data.bankAccount);
-        }
-      } catch {
-        if (!cancelled) toast.error("Failed to load saved bank account");
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    }
-    fetchSaved();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Fetch banks when country changes
-  useEffect(() => {
-    let cancelled = false;
-    async function loadBanks() {
-      if (!watchCountry) return;
-      const countryObj = COUNTRIES.find((c) => c.name === watchCountry);
-      if (!countryObj) return;
-
-      try {
-        const banksRes = await getBanks(countryObj.iso);
-        if (cancelled) return;
-        if (banksRes.data?.banks) {
-          const sortedBanks = [...banksRes.data.banks].sort((a, b) => a.name.localeCompare(b.name));
-          setBanks(sortedBanks);
-        } else {
-          setBanks([]);
-        }
-      } catch {
-        if (!cancelled) setBanks([]);
-      }
-    }
-    loadBanks();
-    return () => {
-      cancelled = true;
-    };
-  }, [watchCountry]);
+  }, [watchBankCode, watchAccountNumber]);
 
   const handleVerify = async () => {
     const { bankCode, accountNumber } = getValues();
-    if (!bankCode || !accountNumber || accountNumber.length < 3) {
+    if (!bankCode || !accountNumber || accountNumber.trim().length < 3) {
       toast.error("Please enter a valid bank and account number first.");
       return;
     }
 
     setIsVerifying(true);
+    const trimmedAcc = accountNumber.trim();
     try {
-      const res = await resolveBankAccount(bankCode, accountNumber);
+      const res = await resolveBankAccount(bankCode, trimmedAcc);
+      const latest = getValues();
+      if (latest.bankCode !== bankCode || latest.accountNumber.trim() !== trimmedAcc) {
+        return; // Inputs changed while verification was in flight
+      }
       if (res.data?.accountName) {
         setResolvedName(res.data.accountName);
         toast.success("Account verified successfully!");
+      } else {
+        toast.error("Could not verify account details.");
+        setResolvedName(null);
       }
     } catch (err: unknown) {
       toast.error(getApiErrorMessage(err, "Failed to verify account"));
@@ -135,18 +147,35 @@ export function BankAccountForm() {
 
     setIsSaving(true);
     try {
-      const bankName = banks.find((b) => b.code === data.bankCode)?.name || data.bankCode;
-      
+      const bankName =
+        banks.find((b) => b.code === data.bankCode)?.name || data.bankCode;
+
       const res = await saveBankAccount({
-        ...data,
+        country: data.country,
+        bankCode: data.bankCode,
+        bankName,
+        accountNumber: data.accountNumber.trim(),
       });
-      
+
       if (res.data?.bankAccount) {
-        const finalAccount = { ...res.data.bankAccount, bankName };
-        setSavedAccount(finalAccount);
+        const finalAccount: BankAccount = {
+          ...res.data.bankAccount,
+          bankName: res.data.bankAccount.bankName || bankName,
+        };
+
+        // Sync both React Query cache and AuthStore so WithdrawModal sees it immediately
+        queryClient.setQueryData(
+          ["wallet", "bank-account", user?.uid],
+          finalAccount
+        );
+        if (user) {
+          setUser({ ...user, bankAccount: finalAccount });
+        }
+
         toast.success("Bank account saved successfully!");
-        reset({ ...data }); // Keep the form values but reset state
+        reset({ country: data.country, bankCode: "", accountNumber: "" });
         setResolvedName(null);
+        setIsEditing(false);
       }
     } catch (err: unknown) {
       toast.error(getApiErrorMessage(err, "Failed to save bank account"));
@@ -155,7 +184,15 @@ export function BankAccountForm() {
     }
   };
 
-  if (isLoading) {
+  if (!user) {
+    return (
+      <div className="p-4 rounded-xl border border-border bg-surface-bright text-center">
+        <p className="text-sm text-muted">Sign in to manage your payout bank account.</p>
+      </div>
+    );
+  }
+
+  if (savedAccountQuery.isLoading) {
     return (
       <div className="space-y-4">
         <Skeleton className="h-10 w-full" />
@@ -165,44 +202,67 @@ export function BankAccountForm() {
     );
   }
 
+  if (savedAccountQuery.isError) {
+    return (
+      <div className="p-4 rounded-xl border border-border bg-surface-bright text-center space-y-3">
+        <p className="text-sm text-red-400">Failed to load saved bank account.</p>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => savedAccountQuery.refetch()}
+          className="min-h-[44px]"
+        >
+          Try Again
+        </Button>
+      </div>
+    );
+  }
+
+  const showForm = !savedAccount || isEditing;
+
   return (
     <div className="space-y-6">
-      {savedAccount && (
-        <div className="bg-surface-bright p-4 rounded-xl border border-border flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-full bg-gold/10 flex items-center justify-center text-gold">
+      {savedAccount && !isEditing && (
+        <div className="bg-surface-bright p-4 rounded-xl border border-border flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="w-12 h-12 rounded-full bg-gold/10 flex-shrink-0 flex items-center justify-center text-gold">
               <AccountBalanceIcon />
             </div>
-            <div>
-              <p className="text-sm font-bold text-white">{savedAccount.bankName || "Saved Bank Account"}</p>
-              <p className="text-xs text-muted font-stats-mono mt-1">
-                {savedAccount.accountNumber}
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-white truncate">
+                {savedAccount.bankName || "Saved Bank Account"}
               </p>
-              <p className="text-xs text-gold font-bold uppercase tracking-widest mt-1">
+              <p className="text-xs text-muted font-stats-mono mt-1">
+                {maskAccountNumber(savedAccount.accountNumber)}
+              </p>
+              <p className="text-xs text-gold font-bold uppercase tracking-widest mt-1 truncate">
                 {savedAccount.accountName}
               </p>
             </div>
           </div>
           <Button
+            type="button"
             variant="ghost"
             size="sm"
-            onClick={() => setSavedAccount(null)}
-            className="text-xs"
+            onClick={() => setIsEditing(true)}
+            className="text-xs min-h-[44px] flex-shrink-0"
           >
             Change
           </Button>
         </div>
       )}
 
-      {!savedAccount && (
+      {showForm && (
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
           <div className="space-y-2">
             <label className="text-xs font-bold text-muted uppercase tracking-widest">
               Country
             </label>
-            <CountrySelect 
-              {...register("country")} 
-              allowedISOs={["NG", "GH", "KE", "UG", "ZA", "TZ", "RW", "US", "GB"]} 
+            <CountrySelect
+              {...register("country")}
+              allowedISOs={["NG", "GH", "KE", "UG", "ZA", "TZ", "RW", "US", "GB"]}
+              className="min-h-[44px] h-auto"
             />
             {errors.country && (
               <p className="text-xs text-red-500 mt-1">{errors.country.message}</p>
@@ -215,17 +275,25 @@ export function BankAccountForm() {
             </label>
             <select
               {...register("bankCode")}
-              className="w-full bg-background border border-border rounded-lg px-4 py-3 text-sm text-white focus:outline-none focus:border-gold/50 focus:ring-1 focus:ring-gold/50 transition-all appearance-none"
+              disabled={banksQuery.isLoading}
+              className="w-full min-h-[44px] bg-background border border-border rounded-lg px-4 py-3 text-sm text-white focus:outline-none focus:border-gold/50 focus:ring-1 focus:ring-gold/50 transition-all appearance-none disabled:opacity-50"
             >
-              <option value="">Select a bank...</option>
+              <option value="">
+                {banksQuery.isLoading ? "Loading banks..." : "Select a bank..."}
+              </option>
               {banks.map((bank) => (
                 <option key={bank.code} value={bank.code}>
                   {bank.name}
                 </option>
               ))}
             </select>
-            {banks.length === 0 && watchCountry && (
-              <p className="text-xs text-muted mt-1">No banks available or loading...</p>
+            {banksQuery.isError && (
+              <p className="text-xs text-red-400 mt-1">
+                Could not load banks for {watchCountry}. Try again shortly.
+              </p>
+            )}
+            {!banksQuery.isLoading && !banksQuery.isError && banks.length === 0 && watchCountry && (
+              <p className="text-xs text-muted mt-1">No banks available for {watchCountry}.</p>
             )}
             {errors.bankCode && (
               <p className="text-xs text-red-500 mt-1">{errors.bankCode.message}</p>
@@ -238,34 +306,57 @@ export function BankAccountForm() {
             placeholder="Account number"
             {...register("accountNumber")}
             error={errors.accountNumber?.message}
-            className="font-stats-mono"
+            className="font-stats-mono min-h-[44px]"
           />
 
           {resolvedName && (
             <div className="bg-green-500/10 border border-green-500/20 rounded-lg p-3 flex items-center gap-3">
-              <CheckCircleIcon className="text-green-500 text-xl" />
-              <div>
-                <p className="text-xs text-muted uppercase tracking-widest font-bold">Verified Account Name</p>
-                <p className="text-sm font-bold text-white">{resolvedName}</p>
+              <CheckCircleIcon className="text-green-500 text-xl flex-shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs text-muted uppercase tracking-widest font-bold">
+                  Verified Account Name
+                </p>
+                <p className="text-sm font-bold text-white truncate">{resolvedName}</p>
               </div>
             </div>
           )}
 
-          {!resolvedName ? (
-            <Button 
-              type="button" 
-              variant="secondary" 
-              isLoading={isVerifying} 
-              onClick={handleVerify}
-              className="w-full sm:w-auto"
-            >
-              Verify Account Details
-            </Button>
-          ) : (
-            <Button type="submit" variant="primary" isLoading={isSaving} className="w-full sm:w-auto">
-              Confirm & Save Account
-            </Button>
-          )}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            {!resolvedName ? (
+              <Button
+                type="button"
+                variant="secondary"
+                isLoading={isVerifying}
+                onClick={handleVerify}
+                className="w-full sm:w-auto min-h-[44px]"
+              >
+                Verify Account Details
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                variant="primary"
+                isLoading={isSaving}
+                className="w-full sm:w-auto min-h-[44px]"
+              >
+                Confirm & Save Account
+              </Button>
+            )}
+
+            {savedAccount && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  setIsEditing(false);
+                  setResolvedName(null);
+                }}
+                className="w-full sm:w-auto min-h-[44px]"
+              >
+                Cancel
+              </Button>
+            )}
+          </div>
         </form>
       )}
     </div>

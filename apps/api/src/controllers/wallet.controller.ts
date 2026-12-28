@@ -288,7 +288,7 @@ export const walletController = {
   async saveBankAccount(req: Request, res: Response): Promise<void> {
     try {
       const uid = req.user!.uid;
-      const { bankCode, accountNumber } = req.body;
+      const { bankCode, bankName, accountNumber } = req.body;
 
       // Resolve account name via Flutterwave
       const { accountName } = await flutterwaveService.resolveAccount(
@@ -301,7 +301,7 @@ export const walletController = {
         bankCode,
         accountNumber,
         accountName,
-        bankName: bankCode,
+        bankName: typeof bankName === "string" && bankName.trim() ? bankName.trim() : bankCode,
       };
 
       await db.collection("users").doc(uid).update({ bankAccount });

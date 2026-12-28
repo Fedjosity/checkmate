@@ -34,6 +34,7 @@ export const bankAccountSchema = z
       .max(64)
       .optional(),
     bankCode: z.string().trim().min(1, 'Bank code is required').max(32),
+    bankName: z.string().trim().min(1).max(100).optional(),
     accountNumber: z
       .string()
       .trim()

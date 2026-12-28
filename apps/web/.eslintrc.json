@@ -1,3 +1,9 @@
 {
-  "extends": ["next/core-web-vitals"]
+  "extends": ["next/core-web-vitals"],
+  "rules": {
+    "no-console": "error",
+    "no-debugger": "error",
+    "no-empty": "error",
+    "eqeqeq": ["error", "always"]
+  }
 }

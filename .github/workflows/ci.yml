@@ -1,0 +1,60 @@
+name: CheckMate CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Build, Typecheck & Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @checkmate/shared-types
+        run: pnpm --filter @checkmate/shared-types build
+
+      - name: Typecheck @checkmate/api
+        run: pnpm --filter @checkmate/api typecheck
+
+      - name: Typecheck @checkmate/web
+        run: pnpm --filter @checkmate/web typecheck
+
+      - name: Lint @checkmate/web
+        run: pnpm --filter @checkmate/web lint
+
+      - name: Build @checkmate/api
+        run: pnpm --filter @checkmate/api build
+
+      - name: Build @checkmate/web
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:4000
+          NEXT_PUBLIC_SOCKET_URL: http://localhost:4000
+          NEXT_PUBLIC_FIREBASE_API_KEY: ci-placeholder
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ci-placeholder.firebaseapp.com
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: ci-placeholder
+        run: pnpm --filter @checkmate/web build

@@ -6,6 +6,7 @@ import { Input } from "../ui/Input";
 import { Button } from "../ui/Button";
 import { useWallet } from "@/hooks/useWallet";
 import { initiateWithdrawal, createKycSession } from "@/lib/api/wallet";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
@@ -61,8 +62,8 @@ export function WithdrawModal({ isOpen, onClose }: WithdrawModalProps) {
       toast.success("Withdrawal initiated successfully");
       await refetch();
       onClose();
-    } catch (err: any) {
-      toast.error(err.message || "Withdrawal failed");
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Withdrawal failed"));
     } finally {
       setIsLoading(false);
     }
@@ -74,9 +75,11 @@ export function WithdrawModal({ isOpen, onClose }: WithdrawModalProps) {
       const res = await createKycSession();
       if (res.data?.url) {
         window.location.href = res.data.url;
+      } else {
+        toast.error("Could not start identity verification");
       }
-    } catch (err: any) {
-      toast.error(err.message || "Failed to start identity verification");
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Failed to start identity verification"));
     } finally {
       setIsLoading(false);
     }

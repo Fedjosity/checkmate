@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import { signOut } from "@/lib/firebase/auth";
+import { toast } from "sonner";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import PersonIcon from "@mui/icons-material/Person";
 import { cn } from "@/lib/utils/cn";
@@ -63,8 +64,8 @@ export function AvatarDropdown({
       await signOut();
       clear();
       router.push("/");
-    } catch (err) {
-      console.error("Sign out error", err);
+    } catch {
+      toast.error("Failed to sign out. Please try again.");
     }
   };
 

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { CountrySelect } from "@/components/utils/CountryDropdowns";
 import { updateMe } from "@/lib/api/users";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { useAuthStore } from "@/store/auth.store";
 import { AvatarPickerModal } from "./AvatarPickerModal";
 import { toast } from "sonner";
@@ -40,7 +41,7 @@ export function EditProfileModal({
 
     setIsSaving(true);
     try {
-      const res: any = await updateMe({
+      await updateMe({
         displayName: displayName.trim(),
         bio: bio.trim(),
         country,
@@ -60,9 +61,8 @@ export function EditProfileModal({
       toast.success("Profile updated successfully!");
       if (onProfileUpdated) onProfileUpdated();
       onClose();
-    } catch (err: any) {
-      const msg = err?.response?.data?.message || err?.message || "Failed to update profile";
-      toast.error(msg);
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Failed to update profile"));
     } finally {
       setIsSaving(false);
     }

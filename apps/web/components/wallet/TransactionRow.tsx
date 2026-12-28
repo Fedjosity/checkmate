@@ -33,16 +33,16 @@ export function TransactionRow({ tx }: TransactionRowProps) {
     }
   };
 
-  const getStatusColor = () => {
+  const getStatusColor = (): 'success' | 'gold' | 'error' | 'neutral' => {
     switch (tx.status) {
       case 'complete':
         return 'success';
       case 'pending':
-        return 'warning';
+        return 'gold';
       case 'failed':
         return 'error';
       default:
-        return 'default';
+        return 'neutral';
     }
   };
 
@@ -80,7 +80,7 @@ export function TransactionRow({ tx }: TransactionRowProps) {
           <span className="text-[10px] text-muted font-stats-mono">
             {crownsToUSD(Math.abs(tx.crownsAmount))}
           </span>
-          <Badge variant={getStatusColor() as any}>{tx.status}</Badge>
+          <Badge variant={getStatusColor()}>{tx.status}</Badge>
         </div>
       </div>
     </div>

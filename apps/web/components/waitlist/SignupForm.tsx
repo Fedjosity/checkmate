@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { joinWaitlistSchema, JoinWaitlistDTO } from "@checkmate/shared-types";
 import { joinWaitlist } from "@/lib/api/waitlist";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { useRouter } from "next/navigation";
 import {
   CountrySelect,
@@ -39,10 +39,9 @@ export const SignupForm = () => {
       router.push(
         `/beta/confirmed?email=${encodeURIComponent(result.email)}&position=${result.position}`,
       );
-    } catch (err: any) {
-      const apiMessage = err?.response?.data?.message;
+    } catch (err: unknown) {
       toast.error(
-        apiMessage || err?.message || "Something went wrong. Please try again.",
+        getApiErrorMessage(err, "Something went wrong. Please try again."),
       );
     }
   };

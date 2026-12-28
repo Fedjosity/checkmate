@@ -4,10 +4,9 @@ import { useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { CROWN_BUNDLES } from "@checkmate/shared-types";
 import { CrownBundleCard } from "./CrownBundleCard";
-import { Input } from "../ui/Input";
 import { Button } from "../ui/Button";
 import { initiateDeposit } from "@/lib/api/wallet";
-import { formatBundlePrice } from "@/lib/utils/exchangeRate";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { toast } from "sonner";
 import Image from "next/image";
 
@@ -32,8 +31,8 @@ export function BuyCrownsPanel() {
         toast.error("Could not generate payment link");
         setIsLoading(false);
       }
-    } catch (err: any) {
-      toast.error(err.message || "Failed to initiate deposit");
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Failed to initiate deposit"));
       setIsLoading(false);
     }
   };

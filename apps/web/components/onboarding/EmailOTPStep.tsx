@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { verifyEmailOTP, resendVerificationEmail } from "@/lib/api/auth";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { toast } from "sonner";
@@ -83,6 +84,7 @@ export function EmailOTPStep({ onSuccess }: EmailOTPStepProps) {
   };
 
   const handleVerify = async (codeToVerify?: string) => {
+    if (isLoading) return;
     const code = codeToVerify || otp.join("");
     if (code.length !== 6) {
       toast.error("Please enter all 6 digits");
@@ -95,10 +97,8 @@ export function EmailOTPStep({ onSuccess }: EmailOTPStepProps) {
       setEmailVerified(true);
       toast.success("Email verified successfully!");
       onSuccess();
-    } catch (err: any) {
-      const message =
-        err?.response?.data?.message || err?.message || "Invalid verification code";
-      toast.error(message);
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Invalid verification code"));
     } finally {
       setIsLoading(false);
     }
@@ -111,10 +111,8 @@ export function EmailOTPStep({ onSuccess }: EmailOTPStepProps) {
       await resendVerificationEmail();
       toast.success("New verification code sent to your email");
       setCooldown(60);
-    } catch (err: any) {
-      const message =
-        err?.response?.data?.message || err?.message || "Failed to resend code";
-      toast.error(message);
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Failed to resend code"));
     } finally {
       setResendLoading(false);
     }

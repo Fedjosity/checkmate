@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { updateMe } from "@/lib/api/users";
+import { getApiErrorMessage } from "@/lib/api/client";
+import type { User } from "@checkmate/shared-types";
 import { useAuthStore } from "@/store/auth.store";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils/cn";
@@ -50,6 +52,14 @@ export function AvatarPickerModal({
   const [customPreview, setCustomPreview] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    return () => {
+      if (customPreview?.startsWith("blob:")) {
+        URL.revokeObjectURL(customPreview);
+      }
+    };
+  }, [customPreview]);
+
   const generatedRandomUrl = `https://api.dicebear.com/7.x/${randomStyle}/svg?seed=${randomSeed}&backgroundColor=141414`;
 
   // Generate new random seed
@@ -65,6 +75,9 @@ export function AvatarPickerModal({
     try {
       toast.info("Downloading avatar...");
       const response = await fetch(url);
+      if (!response.ok) {
+        throw new Error("Download failed");
+      }
       const blob = await response.blob();
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -103,15 +116,15 @@ export function AvatarPickerModal({
           setIsSaving(false);
           return;
         }
-        const res: any = await updateMe({ avatarFile: customFile });
-        finalAvatarUrl = res?.data?.user?.avatarUrl;
+        const res = (await updateMe({ avatarFile: customFile })) as unknown as { data?: { user?: User } };
+        finalAvatarUrl = res?.data?.user?.avatarUrl ?? undefined;
       } else if (activeTab === "random") {
         finalAvatarUrl = generatedRandomUrl;
-        const res: any = await updateMe({ avatarUrl: finalAvatarUrl });
+        const res = (await updateMe({ avatarUrl: finalAvatarUrl })) as unknown as { data?: { user?: User } };
         finalAvatarUrl = res?.data?.user?.avatarUrl || finalAvatarUrl;
       } else {
         finalAvatarUrl = selectedPresetUrl;
-        const res: any = await updateMe({ avatarUrl: finalAvatarUrl });
+        const res = (await updateMe({ avatarUrl: finalAvatarUrl })) as unknown as { data?: { user?: User } };
         finalAvatarUrl = res?.data?.user?.avatarUrl || finalAvatarUrl;
       }
 
@@ -128,9 +141,8 @@ export function AvatarPickerModal({
 
       toast.success("Avatar updated successfully!");
       onClose();
-    } catch (err: any) {
-      const msg = err?.response?.data?.message || err?.message || "Failed to update avatar";
-      toast.error(msg);
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Failed to update avatar"));
     } finally {
       setIsSaving(false);
     }

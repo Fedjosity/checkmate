@@ -64,3 +64,21 @@ export function unwrapApiResponse<T>(raw: unknown, fallbackError: string): T {
   }
   return envelope.data;
 }
+
+export function getApiErrorMessage(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object') {
+    const rec = err as {
+      message?: string;
+      error?: string;
+      response?: { data?: { message?: string; error?: string } };
+    };
+    return (
+      rec.response?.data?.message ||
+      rec.response?.data?.error ||
+      rec.message ||
+      rec.error ||
+      fallback
+    );
+  }
+  return fallback;
+}

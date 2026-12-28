@@ -7,6 +7,8 @@ import { z } from "zod";
 import { Input } from "../ui/Input";
 import { Button } from "../ui/Button";
 import { saveBankAccount, getBankAccount, getBanks, resolveBankAccount } from "@/lib/api/wallet";
+import { getApiErrorMessage } from "@/lib/api/client";
+import type { BankAccount } from "@checkmate/shared-types";
 import { toast } from "sonner";
 import { Skeleton } from "../ui/Skeleton";
 import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
@@ -28,7 +30,7 @@ export function BankAccountForm() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
-  const [savedAccount, setSavedAccount] = useState<any>(null);
+  const [savedAccount, setSavedAccount] = useState<BankAccount | null>(null);
   const [banks, setBanks] = useState<{ code: string; name: string }[]>([]);
   const [resolvedName, setResolvedName] = useState<string | null>(null);
 
@@ -39,7 +41,6 @@ export function BankAccountForm() {
     reset,
     control,
     getValues,
-    setValue,
   } = useForm<BankAccountFormValues>({
     resolver: zodResolver(bankAccountSchema),
     defaultValues: {
@@ -58,23 +59,28 @@ export function BankAccountForm() {
 
   // Load saved account on mount
   useEffect(() => {
+    let cancelled = false;
     async function fetchSaved() {
       try {
         const res = await getBankAccount();
-        if (res.data?.bankAccount) {
+        if (!cancelled && res.data?.bankAccount) {
           setSavedAccount(res.data.bankAccount);
         }
-      } catch (err) {
-        console.error("Failed to load bank account", err);
+      } catch {
+        if (!cancelled) toast.error("Failed to load saved bank account");
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     }
     fetchSaved();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Fetch banks when country changes
   useEffect(() => {
+    let cancelled = false;
     async function loadBanks() {
       if (!watchCountry) return;
       const countryObj = COUNTRIES.find((c) => c.name === watchCountry);
@@ -82,18 +88,21 @@ export function BankAccountForm() {
 
       try {
         const banksRes = await getBanks(countryObj.iso);
+        if (cancelled) return;
         if (banksRes.data?.banks) {
-          const sortedBanks = banksRes.data.banks.sort((a, b) => a.name.localeCompare(b.name));
+          const sortedBanks = [...banksRes.data.banks].sort((a, b) => a.name.localeCompare(b.name));
           setBanks(sortedBanks);
         } else {
           setBanks([]);
         }
-      } catch (err) {
-        console.error("Failed to load bank data", err);
-        setBanks([]);
+      } catch {
+        if (!cancelled) setBanks([]);
       }
     }
     loadBanks();
+    return () => {
+      cancelled = true;
+    };
   }, [watchCountry]);
 
   const handleVerify = async () => {
@@ -110,8 +119,8 @@ export function BankAccountForm() {
         setResolvedName(res.data.accountName);
         toast.success("Account verified successfully!");
       }
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || err.message || "Failed to verify account");
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Failed to verify account"));
       setResolvedName(null);
     } finally {
       setIsVerifying(false);
@@ -139,8 +148,8 @@ export function BankAccountForm() {
         reset({ ...data }); // Keep the form values but reset state
         setResolvedName(null);
       }
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || err.message || "Failed to save bank account");
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Failed to save bank account"));
     } finally {
       setIsSaving(false);
     }

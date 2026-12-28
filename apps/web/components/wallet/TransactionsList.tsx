@@ -1,22 +1,30 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import type { Transaction } from "@checkmate/shared-types";
 import { getTransactions } from "@/lib/api/wallet";
 import { TransactionRow } from "./TransactionRow";
 import { Skeleton } from "../ui/Skeleton";
 import { Button } from "../ui/Button";
 import ReceiptIcon from "@mui/icons-material/Receipt";
 
+interface TransactionsEnvelope {
+  data?: {
+    transactions?: Transaction[];
+    total?: number;
+  };
+}
+
 export function TransactionsList() {
   const [page, setPage] = useState(1);
   const limit = 10;
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["wallet", "transactions", page, limit],
     queryFn: () => getTransactions(page, limit),
-    keepPreviousData: true,
-  } as any); // using any for keepPreviousData compat with v5 if needed
+    placeholderData: keepPreviousData,
+  });
 
   if (isLoading && !data) {
     return (
@@ -30,14 +38,18 @@ export function TransactionsList() {
 
   if (isError) {
     return (
-      <div className="text-center py-10 text-red-500">
-        Failed to load transactions.
+      <div className="text-center py-10 space-y-3">
+        <p className="text-red-500 text-sm">Failed to load transactions.</p>
+        <Button variant="secondary" size="sm" onClick={() => refetch()}>
+          Try Again
+        </Button>
       </div>
     );
   }
 
-  const transactions = (data as any)?.data?.transactions ?? [];
-  const total = (data as any)?.data?.total ?? 0;
+  const envelope = data as unknown as TransactionsEnvelope | undefined;
+  const transactions: Transaction[] = envelope?.data?.transactions ?? [];
+  const total = envelope?.data?.total ?? 0;
   const hasMore = page * limit < total;
 
   if (transactions.length === 0) {
@@ -59,7 +71,7 @@ export function TransactionsList() {
   return (
     <div className="space-y-4 animate-in slide-in-from-bottom-4 duration-500">
       <div className="space-y-3">
-        {transactions.map((tx: any) => (
+        {transactions.map((tx) => (
           <TransactionRow key={tx.id} tx={tx} />
         ))}
       </div>
@@ -73,9 +85,7 @@ export function TransactionsList() {
         >
           ← Previous
         </Button>
-        <span className="text-xs text-muted font-stats-mono">
-          Page {page}
-        </span>
+        <span className="text-xs text-muted font-stats-mono">Page {page}</span>
         <Button
           variant="secondary"
           size="sm"

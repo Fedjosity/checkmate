@@ -1,12 +1,14 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useAuth } from "@/hooks/useAuth";
 import { useAuthStore } from "@/store/auth.store";
 import { updateMe } from "@/lib/api/users";
+import { getApiErrorMessage } from "@/lib/api/client";
+import type { User } from "@checkmate/shared-types";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -38,6 +40,14 @@ export function ProfileStep({ onSuccess }: ProfileStepProps) {
     user?.avatarUrl || null
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (avatarPreview?.startsWith("blob:")) {
+        URL.revokeObjectURL(avatarPreview);
+      }
+    };
+  }, [avatarPreview]);
 
   // If user already has a Google display name or email name pre-filled
   const initialDisplayName =
@@ -74,11 +84,11 @@ export function ProfileStep({ onSuccess }: ProfileStepProps) {
   const onSubmit = async (data: ProfileForm) => {
     setIsLoading(true);
     try {
-      const response: any = await updateMe({
+      const response = (await updateMe({
         displayName: data.displayName,
         country: data.country,
         avatarFile: avatarFile || undefined,
-      });
+      })) as unknown as { data?: { user?: User } };
 
       if (user) {
         setUser({
@@ -93,10 +103,8 @@ export function ProfileStep({ onSuccess }: ProfileStepProps) {
 
       toast.success("Profile details saved!");
       onSuccess();
-    } catch (err: any) {
-      const message =
-        err?.response?.data?.message || err?.message || "Failed to save profile";
-      toast.error(message);
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Failed to save profile"));
     } finally {
       setIsLoading(false);
     }
@@ -112,7 +120,7 @@ export function ProfileStep({ onSuccess }: ProfileStepProps) {
           >
             {avatarPreview ? (
               <img
-                src={avatarPreview as string}
+                src={avatarPreview}
                 alt="Avatar preview"
                 className="w-full h-full object-cover"
               />
@@ -121,7 +129,7 @@ export function ProfileStep({ onSuccess }: ProfileStepProps) {
             )}
             
             {/* Hover overlay for changing avatar */}
-            <div className={`absolute inset-0 bg-black/50 flex items-center justify-center transition-opacity ${avatarPreview ? "opacity-0 group-hover:opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+            <div className="absolute inset-0 bg-black/50 flex items-center justify-center transition-opacity opacity-0 group-hover:opacity-100">
               <AddAPhotoIcon fontSize="small" className="text-white" />
             </div>
           </div>

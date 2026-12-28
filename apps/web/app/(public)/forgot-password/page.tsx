@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation } from "@tanstack/react-query";
 import { z } from "zod";
 import { toast } from "sonner";
 import { resetPassword } from "@/lib/firebase/auth";
@@ -15,15 +16,13 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 
 const schema = z.object({
-  email: z.string().email("Enter a valid email"),
+  email: z.string().trim().email("Enter a valid email"),
 });
 
 type ForgotForm = z.infer<typeof schema>;
 
 export default function ForgotPasswordPage() {
-  const [isLoading, setIsLoading] = useState(false);
-  const [sent, setSent] = useState(false);
-  const [sentEmail, setSentEmail] = useState("");
+  const [sentEmail, setSentEmail] = useState<string | null>(null);
 
   const {
     register,
@@ -33,22 +32,31 @@ export default function ForgotPasswordPage() {
     resolver: zodResolver(schema),
   });
 
-  const onSubmit = async (data: ForgotForm) => {
-    setIsLoading(true);
-    try {
-      await resetPassword(data.email);
-      setSentEmail(data.email);
-      setSent(true);
-    } catch (err: any) {
-      const code = err?.code || "";
+  const resetMutation = useMutation({
+    mutationFn: (email: string) => resetPassword(email),
+    onSuccess: (_data, email) => {
+      setSentEmail(email);
+    },
+    onError: (err: unknown, email) => {
+      const code =
+        err && typeof err === "object" && "code" in err && typeof err.code === "string"
+          ? err.code
+          : "";
+      // Prevent account enumeration: treat user-not-found identically to success
       if (code === "auth/user-not-found") {
-        toast.error("No account found with this email.");
+        setSentEmail(email);
+        return;
+      }
+      if (code === "auth/too-many-requests") {
+        toast.error("Too many reset requests. Please try again later.");
       } else {
         toast.error("Something went wrong. Please try again.");
       }
-    } finally {
-      setIsLoading(false);
-    }
+    },
+  });
+
+  const onSubmit = (data: ForgotForm) => {
+    resetMutation.mutate(data.email);
   };
 
   return (
@@ -65,7 +73,7 @@ export default function ForgotPasswordPage() {
         </div>
 
         <Card padding="lg" className="luxury-glow">
-          {!sent ? (
+          {!sentEmail ? (
             <>
               <h1 className="font-headline-md text-headline-md text-white mb-2">
                 Reset your password
@@ -88,8 +96,8 @@ export default function ForgotPasswordPage() {
                   type="submit"
                   fullWidth
                   size="lg"
-                  isLoading={isLoading}
-                  className="font-label-caps text-label-caps"
+                  isLoading={resetMutation.isPending}
+                  className="font-label-caps text-label-caps min-h-[44px]"
                 >
                   Send Reset Link
                 </Button>
@@ -105,10 +113,10 @@ export default function ForgotPasswordPage() {
                 Check your inbox
               </h2>
               <p className="text-on-surface-variant text-sm">
-                Reset link sent to{" "}
-                <span className="text-gold font-medium">{sentEmail}</span>.
-                Check your inbox and follow the instructions to reset your
-                password.
+                If an account exists for{" "}
+                <span className="text-gold font-medium">{sentEmail}</span>, we
+                have sent a password reset link. Check your inbox and follow the
+                instructions.
               </p>
             </div>
           )}
@@ -116,7 +124,7 @@ export default function ForgotPasswordPage() {
           <div className="mt-6 text-center">
             <Link
               href="/login"
-              className="text-sm text-gold hover:text-primary transition-colors inline-flex items-center gap-1"
+              className="min-h-[44px] px-3 text-sm text-gold hover:text-primary transition-colors inline-flex items-center gap-1"
             >
               <ArrowBackIcon fontSize="small" />
               Back to Sign In

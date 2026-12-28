@@ -1,46 +1,44 @@
 "use client";
 
 import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { checkWaitlistStatus } from "@/lib/api/waitlist";
+import { getApiErrorMessage } from "@/lib/api/client";
 import Link from "next/link";
 import Image from "next/image";
 import { toast } from "sonner";
 
+interface WaitlistStatusData {
+  position: number;
+  peopleAhead: number;
+  estimatedActivation: string;
+  status: string;
+}
+
 export default function BetaStatusPage() {
   const [email, setEmail] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [statusData, setStatusData] = useState<{
-    position: number;
-    peopleAhead: number;
-    estimatedActivation: string;
-    status: string;
-  } | null>(null);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const statusMutation = useMutation<WaitlistStatusData, unknown, string>({
+    mutationFn: (trimmedEmail) => checkWaitlistStatus(trimmedEmail),
+    onError: (err) => {
+      toast.error(getApiErrorMessage(err, "Email not found on the waitlist."));
+    },
+  });
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email) return;
-
-    setIsLoading(true);
-    setStatusData(null);
-
-    try {
-      const data = await checkWaitlistStatus(email);
-      setStatusData(data);
-    } catch (err: any) {
-      const apiMessage = err?.response?.data?.message;
-      toast.error(
-        apiMessage || err?.message || "Email not found on the waitlist.",
-      );
-    } finally {
-      setIsLoading(false);
-    }
+    const trimmed = email.trim();
+    if (!trimmed) return;
+    statusMutation.mutate(trimmed);
   };
+
+  const statusData = statusMutation.data ?? null;
 
   return (
     <main className="w-full max-w-[520px] px-margin-mobile z-10 mx-auto mt-24 mb-24">
       <div className="bg-surface luxury-glow border border-border rounded-lg p-8 md:p-10 relative overflow-hidden backdrop-blur-sm">
         <div className="text-center mb-8">
-          <div className="flex justify-center ">
+          <div className="flex justify-center">
             <Image
               width={500}
               height={150}
@@ -62,26 +60,29 @@ export default function BetaStatusPage() {
 
         {!statusData ? (
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            {" "}
             <div className="flex flex-col gap-2">
-              <label className="font-label-caps text-text-primary">
+              <label
+                htmlFor="waitlist-email"
+                className="font-label-caps text-text-primary"
+              >
                 Email Address
               </label>
               <input
+                id="waitlist-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
-                className="w-full bg-surface border border-border px-4 py-3 text-text-primary rounded-sm focus:outline-none focus:border-primary transition-colors"
+                className="w-full min-h-[44px] bg-surface border border-border px-4 py-3 text-text-primary rounded-sm focus:outline-none focus:border-primary transition-colors"
                 placeholder="your@email.com"
               />
             </div>
             <button
               type="submit"
-              disabled={isLoading}
-              className="btn-primary w-full py-4 mt-2 rounded-sm font-label-caps tracking-wider uppercase disabled:opacity-50 flex justify-center"
+              disabled={statusMutation.isPending}
+              className="btn-primary w-full min-h-[44px] py-4 mt-2 rounded-sm font-label-caps tracking-wider uppercase disabled:opacity-50 flex justify-center"
             >
-              {isLoading ? (
+              {statusMutation.isPending ? (
                 <span className="material-symbols-outlined animate-spin text-[20px]">
                   sync
                 </span>
@@ -123,8 +124,9 @@ export default function BetaStatusPage() {
             </div>
 
             <button
-              onClick={() => setStatusData(null)}
-              className="btn-secondary w-full py-4 rounded-sm font-label-caps tracking-wider uppercase"
+              type="button"
+              onClick={() => statusMutation.reset()}
+              className="btn-secondary w-full min-h-[44px] py-4 rounded-sm font-label-caps tracking-wider uppercase"
             >
               Check Another Email
             </button>

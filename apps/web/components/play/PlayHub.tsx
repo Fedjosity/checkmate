@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -75,17 +75,21 @@ function formatCrownsUsd(crowns: number): string {
   return `$${(crowns / 100).toFixed(2)}`;
 }
 
+const emptySubscribe = () => () => {};
+
 export function PlayHub() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, isAuthenticated, isLoading, availableBalance } = useAuth();
   const { state, matchData, joinQueue, leaveQueue, resetState } = useMatchmaking();
 
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
 
+  const paramString = searchParams.toString();
   const initialMode: PlayModeId =
     searchParams.get("mode") === "ai" ? "bot" : "play_online";
   const initialTcParam = searchParams.get("tc")?.toLowerCase();
@@ -93,18 +97,18 @@ export function PlayHub() {
 
   const [playMode, setPlayMode] = useState<PlayModeId>(initialMode);
   const [timeControlId, setTimeControlId] = useState<string>(initialTc);
+  const [prevParamString, setPrevParamString] = useState(paramString);
   const [proStake, setProStake] = useState<number>(250);
   const [aiDifficulty, setAiDifficulty] = useState<string>("casual");
   const [aiPlayAs, setAiPlayAs] = useState<PlayAsOption>("random");
 
-  useEffect(() => {
-    const modeParam = searchParams.get("mode");
-    setPlayMode(modeParam === "ai" ? "bot" : "play_online");
-    const nextTc = searchParams.get("tc")?.toLowerCase();
-    if (nextTc && TC_PARAM_MAP[nextTc]) {
-      setTimeControlId(TC_PARAM_MAP[nextTc]);
+  if (prevParamString !== paramString) {
+    setPrevParamString(paramString);
+    setPlayMode(initialMode);
+    if (initialTcParam && TC_PARAM_MAP[initialTcParam]) {
+      setTimeControlId(TC_PARAM_MAP[initialTcParam]);
     }
-  }, [searchParams]);
+  }
 
   const showAuthed = mounted && !isLoading && isAuthenticated && Boolean(user);
 

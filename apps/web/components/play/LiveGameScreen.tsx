@@ -44,6 +44,33 @@ function formatCrownsUsd(crowns: number): string {
   return `$${(crowns / 100).toFixed(2)}`;
 }
 
+function computeCheckSquareStyles(displayFen: string): Record<string, React.CSSProperties> {
+  try {
+    const chess = new Chess(displayFen === "start" ? undefined : displayFen);
+    if (chess.inCheck()) {
+      const turnColor = chess.turn();
+      const board = chess.board();
+      for (let i = 0; i < 8; i++) {
+        for (let j = 0; j < 8; j++) {
+          const piece = board[i][j];
+          if (piece && piece.type === "k" && piece.color === turnColor) {
+            return {
+              [piece.square]: {
+                background:
+                  "radial-gradient(circle, rgba(194,85,90,0.65) 12%, rgba(194,85,90,0) 80%)",
+                boxShadow: "inset 0 0 14px rgba(194, 85, 90, 0.55)",
+              },
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore invalid FEN errors during intermediate states
+  }
+  return {};
+}
+
 export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProps) {
   const router = useRouter();
   const { user, isLoading: isAuthLoading } = useAuth();
@@ -105,17 +132,22 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
     }
   }, [error, router]);
 
-  // Reset result dismissal if a new game loads
-  useEffect(() => {
+  // Reset result dismissal and scrubbed ply when a new game loads
+  const [prevGameId, setPrevGameId] = useState(gameId);
+  if (prevGameId !== gameId) {
+    setPrevGameId(gameId);
     setIsResultDismissed(false);
     setViewingPly(null);
-  }, [gameId]);
+  }
 
   // Clear stale square highlights when board position or scrubbed ply changes
-  useEffect(() => {
+  const selectionKey = `${viewingPly ?? "live"}:${fen}`;
+  const [prevSelectionKey, setPrevSelectionKey] = useState(selectionKey);
+  if (prevSelectionKey !== selectionKey) {
+    setPrevSelectionKey(selectionKey);
     setMoveFrom(null);
     setOptionSquares({});
-  }, [viewingPly, fen]);
+  }
 
   // Compute historical board position when user scrubs MoveHistory
   const { displayFen, displayLastMove, isViewingLive } = useMemo(() => {
@@ -258,32 +290,10 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
     return true;
   };
 
-  const checkSquareStyles = useMemo<Record<string, React.CSSProperties>>(() => {
-    try {
-      const chess = new Chess(displayFen === "start" ? undefined : displayFen);
-      if (chess.inCheck()) {
-        const turnColor = chess.turn();
-        const board = chess.board();
-        for (let i = 0; i < 8; i++) {
-          for (let j = 0; j < 8; j++) {
-            const piece = board[i][j];
-            if (piece && piece.type === "k" && piece.color === turnColor) {
-              return {
-                [piece.square]: {
-                  background:
-                    "radial-gradient(circle, rgba(194,85,90,0.65) 12%, rgba(194,85,90,0) 80%)",
-                  boxShadow: "inset 0 0 14px rgba(194, 85, 90, 0.55)",
-                },
-              };
-            }
-          }
-        }
-      }
-    } catch {
-      // Ignore invalid FEN errors during intermediate states
-    }
-    return {};
-  }, [displayFen]);
+  const checkSquareStyles = useMemo(
+    () => computeCheckSquareStyles(displayFen),
+    [displayFen]
+  );
 
   const mergedSquareStyles = useMemo(
     () => ({

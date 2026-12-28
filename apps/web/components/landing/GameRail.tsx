@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -77,19 +77,21 @@ interface GameRailProps {
   showMobileHeader?: boolean;
 }
 
+const emptySubscribe = () => () => {};
+
 function GameRailInner({ showMobileHeader = true }: GameRailProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const modeParam = searchParams.get("mode");
   const router = useRouter();
   const { user, isAuthenticated, isLoading, clear } = useAuth();
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;

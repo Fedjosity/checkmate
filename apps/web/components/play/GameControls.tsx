@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import FlagOutlinedIcon from "@mui/icons-material/FlagOutlined";
 import HandshakeOutlinedIcon from "@mui/icons-material/HandshakeOutlined";
 import SwapVertIcon from "@mui/icons-material/SwapVert";
@@ -32,18 +32,13 @@ export function GameControls({
   const [resignConfirmOpen, setResignConfirmOpen] = useState(false);
   const [drawOffered, setDrawOffered] = useState(false);
 
-  useEffect(() => {
-    if (status !== "active") {
-      setResignConfirmOpen(false);
-      setDrawOffered(false);
-    }
-  }, [status]);
-
   const isActivePlayer = status === "active" && canAct;
+  const showResignConfirm = isActivePlayer && resignConfirmOpen;
+  const hasOfferedDraw = isActivePlayer && drawOffered;
 
   return (
     <div className="p-3.5 border-t border-[#282E3A] space-y-2.5">
-      {isActivePlayer && resignConfirmOpen ? (
+      {showResignConfirm ? (
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -69,21 +64,21 @@ export function GameControls({
             <>
               <button
                 type="button"
-                disabled={drawOffered}
+                disabled={hasOfferedDraw}
                 onClick={() => {
-                  if (drawOffered) return;
+                  if (hasOfferedDraw) return;
                   setDrawOffered(true);
                   onOfferDraw();
                 }}
                 className={cn(
                   "flex-1 min-w-0 min-h-[44px] px-2 sm:px-3 rounded-lg text-[12px] sm:text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors",
-                  drawOffered
+                  hasOfferedDraw
                     ? "bg-[#252A36] text-[#C9A84C] ring-1 ring-[#C9A84C]/50 cursor-default"
                     : "bg-[#161920] hover:bg-[#252A36] text-[#F4F1EA] cursor-pointer"
                 )}
               >
                 <HandshakeOutlinedIcon sx={{ fontSize: 17 }} aria-hidden="true" />
-                <span>{drawOffered ? "Draw Sent" : "Draw"}</span>
+                <span>{hasOfferedDraw ? "Draw Sent" : "Draw"}</span>
               </button>
 
               <button

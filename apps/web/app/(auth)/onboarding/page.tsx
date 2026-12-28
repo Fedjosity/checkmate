@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useMemo } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { auth } from "@/lib/firebase/config";
 import { StepProgress } from "@/components/onboarding/StepProgress";
@@ -13,34 +12,26 @@ import { Spinner } from "@/components/ui/Spinner";
 type StepType = "otp" | "profile" | "welcome";
 
 export default function OnboardingPage() {
-  const router = useRouter();
   const { user, isEmailVerified } = useAuth();
+  const [manualStepIndex, setManualStepIndex] = useState<number | null>(null);
 
-  const [steps, setSteps] = useState<StepType[]>([]);
-  const [stepIndex, setStepIndex] = useState<number | null>(null);
-  const initializedRef = useRef(false);
-
-  useEffect(() => {
-    if (!user || initializedRef.current) return;
-    initializedRef.current = true;
-
-    // Check if user signed up via Google
+  const { steps, initialIndex } = useMemo<{ steps: StepType[]; initialIndex: number }>(() => {
+    if (!user) return { steps: [], initialIndex: 0 };
     const isGoogleUser = auth.currentUser?.providerData?.some(
       (p) => p.providerId === "google.com"
     );
-
     if (isGoogleUser) {
-      setSteps(["profile", "welcome"]);
-      setStepIndex(0);
-    } else {
-      // Email/Password user: Always 3 steps
-      setSteps(["otp", "profile", "welcome"]);
-      // If email is already verified (e.g. reloaded after OTP step), start at profile step (index 1)
-      setStepIndex(isEmailVerified ? 1 : 0);
+      return { steps: ["profile", "welcome"], initialIndex: 0 };
     }
+    return {
+      steps: ["otp", "profile", "welcome"],
+      initialIndex: isEmailVerified ? 1 : 0,
+    };
   }, [user, isEmailVerified]);
 
-  if (stepIndex === null || steps.length === 0) {
+  const stepIndex = manualStepIndex ?? initialIndex;
+
+  if (!user || steps.length === 0) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <Spinner size="lg" />
@@ -53,7 +44,10 @@ export default function OnboardingPage() {
   const totalSteps = steps.length;
 
   const nextStep = () => {
-    setStepIndex((prev) => (prev !== null && prev < steps.length - 1 ? prev + 1 : prev));
+    setManualStepIndex((prev) => {
+      const current = prev ?? initialIndex;
+      return current < steps.length - 1 ? current + 1 : current;
+    });
   };
 
   return (

@@ -44,7 +44,12 @@ export function BankAccountForm() {
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
-  const [resolvedName, setResolvedName] = useState<string | null>(null);
+  const [resolvedInfo, setResolvedInfo] = useState<{
+    country: string;
+    bankCode: string;
+    accountNumber: string;
+    name: string;
+  } | null>(null);
 
   const {
     register,
@@ -101,16 +106,18 @@ export function BankAccountForm() {
   // Reset bankCode whenever the selected country changes
   useEffect(() => {
     setValue("bankCode", "");
-    setResolvedName(null);
   }, [watchCountry, setValue]);
 
-  // Clear resolved name if bank or account number changes
-  useEffect(() => {
-    setResolvedName(null);
-  }, [watchBankCode, watchAccountNumber]);
+  const resolvedName =
+    resolvedInfo &&
+    resolvedInfo.country === watchCountry &&
+    resolvedInfo.bankCode === watchBankCode &&
+    resolvedInfo.accountNumber === (watchAccountNumber ?? "").trim()
+      ? resolvedInfo.name
+      : null;
 
   const handleVerify = async () => {
-    const { bankCode, accountNumber } = getValues();
+    const { country, bankCode, accountNumber } = getValues();
     if (!bankCode || !accountNumber || accountNumber.trim().length < 3) {
       toast.error("Please enter a valid bank and account number first.");
       return;
@@ -125,15 +132,20 @@ export function BankAccountForm() {
         return; // Inputs changed while verification was in flight
       }
       if (res.data?.accountName) {
-        setResolvedName(res.data.accountName);
+        setResolvedInfo({
+          country,
+          bankCode,
+          accountNumber: trimmedAcc,
+          name: res.data.accountName,
+        });
         toast.success("Account verified successfully!");
       } else {
         toast.error("Could not verify account details.");
-        setResolvedName(null);
+        setResolvedInfo(null);
       }
     } catch (err: unknown) {
       toast.error(getApiErrorMessage(err, "Failed to verify account"));
-      setResolvedName(null);
+      setResolvedInfo(null);
     } finally {
       setIsVerifying(false);
     }
@@ -174,7 +186,7 @@ export function BankAccountForm() {
 
         toast.success("Bank account saved successfully!");
         reset({ country: data.country, bankCode: "", accountNumber: "" });
-        setResolvedName(null);
+        setResolvedInfo(null);
         setIsEditing(false);
       }
     } catch (err: unknown) {
@@ -349,7 +361,7 @@ export function BankAccountForm() {
                 variant="ghost"
                 onClick={() => {
                   setIsEditing(false);
-                  setResolvedName(null);
+                  setResolvedInfo(null);
                 }}
                 className="w-full sm:w-auto min-h-[44px]"
               >

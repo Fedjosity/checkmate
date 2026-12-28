@@ -1,0 +1,84 @@
+rules_version = '2';
+
+// =============================================================================
+// CheckMate — Cloud Firestore Security Rules (Strict Server-Authoritative Mode)
+// =============================================================================
+// Architecture:
+//   - `apps/web` uses `firebase/auth` ONLY and performs zero direct client-side
+//     Cloud Firestore reads or writes.
+//   - ALL Firestore reads and writes are performed server-side by `apps/api`
+//     via the Firebase Admin SDK, which bypasses these client security rules
+//     and enforces Firebase ID token verification, Zod schema validation,
+//     atomic Crown ledger transactions, and authoritative game/escrow logic.
+//
+// Security Posture:
+//   - Deny-by-default for ALL client SDK access across every collection and
+//     subcollection. Clients must never read PII, OTPs, or financial ledgers
+//     directly, nor mutate wallet balances, transactions, games, tournaments,
+//     roles, or KYC status.
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // User profiles: contains sensitive PII (email, bankAccount, kycSessionUrl),
+    // wallet balances, roles, ELO/rank, and KYC status.
+    // All reads/writes go through authenticated `apps/api` endpoints (Admin SDK).
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /{subcollection=**} {
+        allow read, write: if false;
+      }
+    }
+
+    // Immutable Crown financial ledger: deposits, withdrawals, wager locks,
+    // payouts, and tournament escrow settlements.
+    // All reads/writes go through `apps/api` Admin SDK transactions.
+    match /transactions/{txId} {
+      allow read, write: if false;
+    }
+
+    // Authoritative PvP and tournament chess matches: moves, clocks, wagers,
+    // and verified game outcomes.
+    // All reads/writes go through `apps/api` (Express + Socket.IO + Admin SDK).
+    match /games/{gameId} {
+      allow read, write: if false;
+    }
+
+    // Single-elimination tournaments: brackets, escrow pots, schedules,
+    // organizer configuration, and any nested subcollections.
+    // All reads/writes go through `apps/api` Admin SDK.
+    match /tournaments/{tournamentId} {
+      allow read, write: if false;
+
+      match /{subcollection=**} {
+        allow read, write: if false;
+      }
+    }
+
+    // Tournament registration and escrow entry records.
+    // All reads/writes go through `apps/api` Admin SDK.
+    match /tournamentEntries/{entryId} {
+      allow read, write: if false;
+    }
+
+    // Ephemeral 6-digit email verification OTPs and attempt/expiry metadata.
+    // Strictly server-only; never readable or writable by clients.
+    match /emailVerifications/{userId} {
+      allow read, write: if false;
+    }
+
+    // Pre-launch waitlist registrations: contains user emails, referral
+    // attribution, and queue positions.
+    // All reads/writes go through `apps/api` Admin SDK.
+    match /waitlist/{entryId} {
+      allow read, write: if false;
+    }
+
+    // Default-deny catch-all for any unlisted or future collections/documents.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

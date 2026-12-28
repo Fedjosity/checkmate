@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useWallet } from "@/hooks/useWallet";
 import { useLocalCurrency } from "@/hooks/useLocalCurrency";
@@ -15,41 +15,43 @@ import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
 import CallMadeIcon from "@mui/icons-material/CallMade";
 import Image from "next/image";
 
-export default function WalletPage() {
+function WalletPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { isLoading, formattedBalance, availableUSD } = useWallet();
   const { formatLocal, currency, isLoading: isCurrencyLoading } = useLocalCurrency();
 
-  const [activeTab, setActiveTab] = useState<"buy" | "history">("buy");
-  const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
-  
-  const hasHandledParams = useRef(false);
+  const [activeTab, setActiveTab] = useState<"buy" | "history">(() =>
+    searchParams.get("action") === "history" ? "history" : "buy"
+  );
+  const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(
+    () => searchParams.get("action") === "withdraw"
+  );
+
+  const lastHandledParams = useRef<string>("");
 
   useEffect(() => {
-    if (hasHandledParams.current) return;
+    const paramString = searchParams.toString();
+    if (!paramString || lastHandledParams.current === paramString) return;
 
-    // Handle redirect actions
     const depositStatus = searchParams.get("deposit");
+    const action = searchParams.get("action");
+    let shouldClearUrl = false;
+
     if (depositStatus === "complete") {
-      hasHandledParams.current = true;
       toast.success("Deposit successful! Your Crowns are being credited.");
-      router.replace("/wallet");
+      shouldClearUrl = true;
     } else if (depositStatus === "failed") {
-      hasHandledParams.current = true;
       toast.error("Deposit failed or was cancelled.");
-      router.replace("/wallet");
+      shouldClearUrl = true;
     }
 
-    const action = searchParams.get("action");
-    if (action === "withdraw") {
-      hasHandledParams.current = true;
-      setIsWithdrawModalOpen(true);
-      // Clean up URL so refresh doesn't reopen modal
-      router.replace("/wallet");
-    } else if (action === "deposit") {
-      hasHandledParams.current = true;
-      setActiveTab("buy");
+    if (action === "withdraw" || action === "deposit") {
+      shouldClearUrl = true;
+    }
+
+    if (shouldClearUrl) {
+      lastHandledParams.current = paramString;
       router.replace("/wallet");
     }
   }, [searchParams, router]);
@@ -129,6 +131,7 @@ export default function WalletPage() {
         {/* Tabs Header */}
         <div className="flex border-b border-border">
           <button
+            type="button"
             onClick={() => setActiveTab("buy")}
             className={`flex-1 py-4 text-sm font-bold uppercase tracking-widest transition-colors ${
               activeTab === "buy"
@@ -139,6 +142,7 @@ export default function WalletPage() {
             Buy Crowns
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("history")}
             className={`flex-1 py-4 text-sm font-bold uppercase tracking-widest transition-colors ${
               activeTab === "history"
@@ -161,5 +165,21 @@ export default function WalletPage() {
         onClose={() => setIsWithdrawModalOpen(false)}
       />
     </div>
+  );
+}
+
+export default function WalletPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="max-w-5xl mx-auto space-y-6 pb-12">
+          <Skeleton className="h-12 w-48" />
+          <Skeleton className="h-44 w-full rounded-2xl" />
+          <Skeleton className="h-96 w-full rounded-2xl" />
+        </div>
+      }
+    >
+      <WalletPageContent />
+    </Suspense>
   );
 }

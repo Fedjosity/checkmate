@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
+import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { getGame } from "@/lib/api/games";
 import { getApiErrorMessage } from "@/lib/api/client";
 import { LiveGameScreen } from "@/components/play/LiveGameScreen";
 import { useAuth } from "@/hooks/useAuth";
+
+const emptySubscribe = () => () => {};
 
 function readStoredGuestId(): string | undefined {
   try {
@@ -22,25 +25,31 @@ function readStoredGuestId(): string | undefined {
   return undefined;
 }
 
-export default function GamePage({ params }: { params: { id: string } }) {
-  const { id } = params;
+export default function GamePage() {
+  const params = useParams();
+  const id = typeof params?.id === "string" ? params.id : "";
   const { user, isLoading: isAuthLoading } = useAuth();
-  const [guestId, setGuestId] = useState<string | undefined>(undefined);
-  const [guestHydrated, setGuestHydrated] = useState(false);
 
-  useEffect(() => {
-    setGuestId(!user ? readStoredGuestId() : undefined);
-    setGuestHydrated(true);
-  }, [user]);
+  const storedGuestId = useSyncExternalStore(
+    emptySubscribe,
+    readStoredGuestId,
+    () => undefined
+  );
+  const isClient = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+  const guestId = !user ? storedGuestId : undefined;
 
   const gameQuery = useQuery({
     queryKey: ["game", id, user?.uid ?? guestId ?? "anon"],
     queryFn: () => getGame(id, guestId),
-    enabled: !isAuthLoading && guestHydrated,
+    enabled: Boolean(id) && !isAuthLoading && isClient,
     retry: 1,
   });
 
-  if (isAuthLoading || !guestHydrated || gameQuery.isLoading) {
+  if (isAuthLoading || !isClient || gameQuery.isLoading) {
     return (
       <div
         role="status"

@@ -11,7 +11,7 @@ Read this and [`docs/CODE_STANDARDS.md`](docs/CODE_STANDARDS.md) (plus matching 
 | :--- | :--- | :--- |
 | `packages/shared-types` | TypeScript | Single source of truth for domain types, Zod contracts, ELO/Rank engine (`rpToRank`, `getRankProgress`), time controls, tournament payout math (`calculateTournamentPayouts`), and API/Socket payloads. |
 | `apps/api` | Node.js, Express 5, Socket.IO, Redis (`ioredis`), Firebase Admin (Firestore), Zod, Stockfish, Flutterwave, Didit, Resend | Authoritative chess engine, matchmaking, tournament escrow/brackets, wallet ledger, webhooks, and REST/WS APIs. |
-| `apps/web` | Next.js (App Router), React 18, Tailwind CSS, TanStack React Query, Zustand, `react-chessboard`, Firebase Web Auth | Game-first Grandmaster Noir UI (`#101216` rail, `#161920` canvas, `#1E222B` tiles, `#C9A84C` Antique Gold + `#8E732F` 3D lip, `Space Grotesk` + `JetBrains Mono`). |
+| `apps/web` | Next.js 16 (App Router / Turbopack), React 19, Tailwind CSS, TanStack React Query, Zustand, `react-chessboard`, Firebase Web Auth, Playwright E2E | Game-first Grandmaster Noir UI (`#101216` rail, `#161920` canvas, `#1E222B` tiles, `#C9A84C` Antique Gold + `#8E732F` 3D lip, `Space Grotesk` + `JetBrains Mono`). |
 
 ---
 
@@ -50,7 +50,7 @@ Read this and [`docs/CODE_STANDARDS.md`](docs/CODE_STANDARDS.md) (plus matching 
 ### Ask first
 - Changing fees, payout splits, ledger/game data shapes, Firestore security rules, or auth architecture.
 - Adding a new dependency or a new workspace package.
-- Data migrations, production deploys, or major framework upgrades (e.g., Next.js 14 → 15/16).
+- Data migrations, production deploys, or major framework upgrades (e.g., major Next.js / React / Express bumps).
 
 ### Never
 - Introduce `any`, `@ts-ignore`, `@ts-expect-error`, empty `catch {}`, or `console.log` in production paths.
@@ -73,6 +73,14 @@ Read the matching skill file before starting work in that area:
 | UI design, layout, animations | `.agents/skills/ui-ux-pro-max/SKILL.md` + `ux-motion` |
 | Next.js pages/components | `.agents/rules/next-js.md` |
 | Express routes/controllers/services | `.agents/rules/node-js-express-js.md` |
+| New / upgraded SDKs, frameworks, or 3rd-party products | `context7-mcp` (`resolve-library-id` + `query-docs`) + `search_marketplace` |
+
+### New Tech & Anti-Hallucination Rule (MUST)
+Whenever introducing, integrating, or upgrading **any** external product, SDK, framework, or cloud service (e.g., Upstash, Flutterwave, Didit, Next.js, Expo, Firebase, Railway, Playwright):
+1. **Check installed skills first** (`.agents/skills/` and installed plugin skills).
+2. **Search the Agent Marketplace** (`search_marketplace`) to see if an official plugin or skill already exists for that product.
+3. **Verify current official docs live** using **Context7** (`resolve-library-id` → `query-docs`) or live web search — **never guess endpoints, headers, SDK signatures, or config flags from memory**.
+4. For recurring CheckMate integrations, save a concise reusable skill in `.agents/skills/` so future agents follow the verified contract automatically.
 
 ---
 

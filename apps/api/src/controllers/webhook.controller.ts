@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { z } from "zod";
 import { logger } from "../utils/logger";
 import { db } from "../config/firebase.config";
 import { getIO } from "../socket";
@@ -9,21 +10,62 @@ import { verifyDiditWebhookSignature } from "../services/didit.service";
 import { emailService } from "../services/email/email.service";
 import { renderEmailTemplate } from "../utils/templateLoader";
 
+const diditWebhookSchema = z
+  .object({
+    webhook_type: z.string().min(1),
+    status: z.string().optional(),
+    vendor_data: z
+      .string()
+      .min(1)
+      .max(128)
+      .refine((v) => !v.includes("/"), "Invalid vendor_data")
+      .optional(),
+    changes: z
+      .object({
+        features: z
+          .object({
+            current: z.record(z.unknown()).optional(),
+          })
+          .optional(),
+      })
+      .optional(),
+  })
+  .passthrough();
+
+function getSingleHeader(value: string | string[] | undefined): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
 export const webhookController = {
   async handleDidit(req: Request, res: Response): Promise<void> {
     try {
-      const signature = req.headers['x-signature-v2'] as string | undefined;
-      const timestamp = req.headers['x-timestamp'] as string | undefined;
+      const signatureV2 = getSingleHeader(req.headers['x-signature-v2']);
+      const signatureRaw = getSingleHeader(req.headers['x-signature']);
+      const timestamp = getSingleHeader(req.headers['x-timestamp']);
       const rawPayload = req.rawBody ?? JSON.stringify(req.body);
 
-      if (!verifyDiditWebhookSignature(rawPayload, signature, timestamp)) {
+      if (
+        !verifyDiditWebhookSignature({
+          rawBody: rawPayload,
+          parsedBody: req.body,
+          signatureV2,
+          signatureRaw,
+          timestampHeader: timestamp,
+        })
+      ) {
         logger.warn('Rejected Didit webhook: invalid or missing signature/timestamp');
         res.status(401).send('Invalid signature');
         return;
       }
 
-      const payloadObj = req.body;
-      const { webhook_type, status, vendor_data, changes } = payloadObj;
+      const parsed = diditWebhookSchema.safeParse(req.body);
+      if (!parsed.success) {
+        logger.warn('Rejected Didit webhook: invalid payload schema');
+        res.status(400).send('Invalid webhook payload');
+        return;
+      }
+
+      const { webhook_type, status, vendor_data, changes } = parsed.data;
       
       // Look for session status updates or user data updates that indicate approval
       if (webhook_type === 'status.updated' || webhook_type === 'user.data.updated') {
@@ -79,18 +121,39 @@ export const webhookController = {
           // Didit tells us the session timed out or was abandoned.
           // Clear the session URL so a fresh one is generated next time they try.
           await db.collection('users').doc(uid).update({
-            kycSessionUrl: null
+            kycSessionUrl: null,
+            kycSessionExpiresAt: null,
           });
           logger.info(`Didit session ${status} for ${uid} — cleared kycSessionUrl`);
           // We don't change kycStatus here, we just want to reset the session link.
         }
 
-        if (kycStatus !== userData.kycStatus) {
-          await db.collection('users').doc(uid).update({
-            kycStatus
+        // State-transition guard: never downgrade an already-verified user via an out-of-order webhook
+        if (userData.kycStatus === 'verified' && kycStatus !== 'verified') {
+          logger.warn('Ignoring out-of-order Didit webhook attempting to downgrade verified user', {
+            uid,
+            incomingStatus: kycStatus,
           });
+          res.status(200).send('Webhook received');
+          return;
+        }
+
+        if (kycStatus !== userData.kycStatus) {
+          const updatePayload: Record<string, unknown> = { kycStatus };
+          if (kycStatus === 'failed') {
+            updatePayload.kycSessionUrl = null;
+            updatePayload.kycSessionExpiresAt = null;
+          }
+          await db.collection('users').doc(uid).update(updatePayload);
           logger.info(`Didit KYC status updated for ${uid} to ${kycStatus}`);
-          
+
+          try {
+            const io = getIO();
+            io.to(uid).emit('kyc:status_update', { kycStatus });
+          } catch {
+            // Socket may not be initialized in tests
+          }
+
           // Determine which email to send
           if (kycStatus === 'verified') {
             emailTemplate = 'kycApproved.html';
@@ -102,28 +165,36 @@ export const webhookController = {
             emailTemplate = 'kycResubmit.html';
             emailSubject = 'Action Required: KYC Verification Issues';
           }
-          
-          if (emailTemplate) {
+
+          if (emailTemplate && userEmail) {
             await emailService.send({
               to: userEmail,
               toName: userData.displayName,
               subject: emailSubject,
               htmlBody: renderEmailTemplate(emailTemplate, { firstName }),
-            }).catch(e => logger.error('Failed to send KYC email', e));
+            }).catch((e: unknown) =>
+              logger.error('Failed to send KYC email', {
+                error: e instanceof Error ? e.message : String(e),
+                uid,
+                kycStatus,
+              })
+            );
           }
         }
       }
 
       res.status(200).send('Webhook received');
-    } catch (error: any) {
-      logger.error('Didit webhook error', { error: error.message });
+    } catch (err: unknown) {
+      logger.error('Didit webhook error', {
+        error: err instanceof Error ? err.message : String(err),
+      });
       res.status(500).send('Webhook error');
     }
   },
 
   async handleFlutterwave(req: Request, res: Response): Promise<void> {
     // Timing-safe verification of Flutterwave v3 verif-hash header (fail-closed)
-    const signature = req.headers["verif-hash"] as string | undefined;
+    const signature = getSingleHeader(req.headers["verif-hash"]);
     if (!flutterwaveService.verifyFlutterwaveVerifHash(signature)) {
       logger.warn("Flutterwave webhook signature mismatch");
       res.status(401).send("Unauthorized");
@@ -237,7 +308,12 @@ async function handleChargeCompleted(data: {
   logger.info("Deposit credited via webhook", { uid, crowns, txRef });
 }
 
-async function handleTransferCompleted(data: any): Promise<void> {
+interface FlutterwaveTransferWebhookData {
+  reference?: string;
+  status?: string;
+}
+
+async function handleTransferCompleted(data: FlutterwaveTransferWebhookData): Promise<void> {
   const reference = data.reference;
   if (!reference) return;
 
@@ -248,6 +324,13 @@ async function handleTransferCompleted(data: any): Promise<void> {
   }
 
   const txData = txDoc.data()!;
+  if (txData.type !== "withdrawal") {
+    logger.warn("Webhook: unexpected transaction type for transfer.completed", {
+      reference,
+      type: txData.type,
+    });
+    return;
+  }
   if (txData.status === "complete" || txData.status === "failed") {
     logger.info("Webhook: duplicate transfer event, skipping", { reference, status: txData.status });
     return;
@@ -298,6 +381,30 @@ async function handleTransferCompleted(data: any): Promise<void> {
       });
     } catch {
       // Socket may not be initialized
+    }
+
+    try {
+      const userDoc = await db.collection("users").doc(uid).get();
+      const userData = userDoc.data();
+      if (userData?.email) {
+        const firstName = (userData.displayName || "Player").split(" ")[0];
+        await emailService.send({
+          to: userData.email,
+          toName: userData.displayName || firstName,
+          subject: "Withdrawal Failed — Crowns Refunded",
+          htmlBody: renderEmailTemplate("withdrawalFailed.html", {
+            firstName,
+            crowns: crowns.toLocaleString("en-US"),
+            reference,
+          }),
+        });
+      }
+    } catch (emailErr: unknown) {
+      logger.error("Failed to send withdrawal refund email", {
+        uid,
+        reference,
+        error: emailErr instanceof Error ? emailErr.message : String(emailErr),
+      });
     }
 
     logger.error("Withdrawal failed, Crowns refunded", {

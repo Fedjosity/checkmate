@@ -14,6 +14,14 @@ interface DiditSessionResponse {
   message?: string;
 }
 
+export interface DiditWebhookVerifyInput {
+  rawBody: string | Buffer;
+  parsedBody?: unknown;
+  signatureV2?: string;
+  signatureRaw?: string;
+  timestampHeader?: string;
+}
+
 export async function createKycSession(uid: string): Promise<string> {
   if (!env.DIDIT_API_KEY || !env.DIDIT_WORKFLOW_ID) {
     logger.warn('Didit API credentials not configured');
@@ -67,20 +75,43 @@ export async function createKycSession(uid: string): Promise<string> {
 }
 
 /**
+ * Recursively sorts object keys and serializes to compact canonical JSON
+ * per Didit's X-Signature-V2 specification.
+ */
+export function canonicalizeDiditPayload(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalizeDiditPayload(item)).join(',')}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const sortedKeys = Object.keys(record).sort();
+  const parts: string[] = [];
+  for (const key of sortedKeys) {
+    const val = record[key];
+    if (val === undefined) continue;
+    parts.push(`${JSON.stringify(key)}:${canonicalizeDiditPayload(val)}`);
+  }
+  return `{${parts.join(',')}}`;
+}
+
+/**
  * Fail-closed, timing-safe HMAC-SHA256 verification for Didit webhooks.
  * Enforces mandatory 5-minute timestamp replay window (rejects missing or stale timestamps).
+ * - Prefers X-Signature-V2 (HMAC over recursively key-sorted canonical JSON).
+ * - Falls back to X-Signature (HMAC over exact raw body bytes) only when V2 header is absent.
  */
-export function verifyDiditWebhookSignature(
-  payload: string | Buffer,
-  signature: string | undefined,
-  timestampHeader: string | undefined
-): boolean {
-  if (!env.DIDIT_WEBHOOK_SECRET) {
+export function verifyDiditWebhookSignature(input: DiditWebhookVerifyInput): boolean {
+  const secret = env.DIDIT_WEBHOOK_SECRET || process.env.DIDIT_WEBHOOK_SECRET;
+  if (!secret) {
     logger.warn('DIDIT_WEBHOOK_SECRET not set — rejecting Didit webhook');
     return false;
   }
 
-  if (!signature || !timestampHeader) {
+  const { rawBody, parsedBody, signatureV2, signatureRaw, timestampHeader } = input;
+
+  if (!timestampHeader || (!signatureV2 && !signatureRaw)) {
     logger.warn('Rejected Didit webhook missing signature or timestamp header');
     return false;
   }
@@ -92,10 +123,43 @@ export function verifyDiditWebhookSignature(
     return false;
   }
 
-  const hash = crypto
-    .createHmac('sha256', env.DIDIT_WEBHOOK_SECRET)
-    .update(payload)
+  if (signatureV2) {
+    try {
+      const payloadObj =
+        parsedBody !== undefined
+          ? parsedBody
+          : JSON.parse(Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : rawBody);
+
+      // If Didit includes a signed `created_at` epoch inside the JSON body, bind freshness to it too
+      if (
+        payloadObj &&
+        typeof payloadObj === 'object' &&
+        'created_at' in (payloadObj as Record<string, unknown>)
+      ) {
+        const createdAt = Number((payloadObj as Record<string, unknown>).created_at);
+        if (Number.isFinite(createdAt) && Math.abs(nowSec - createdAt) > MAX_WEBHOOK_AGE_SECONDS) {
+          logger.warn('Rejected Didit webhook due to stale signed created_at timestamp');
+          return false;
+        }
+      }
+
+      const canonical = canonicalizeDiditPayload(payloadObj);
+      const expectedV2 = crypto
+        .createHmac('sha256', secret)
+        .update(canonical, 'utf8')
+        .digest('hex');
+      return timingSafeHexEqual(expectedV2, signatureV2);
+    } catch {
+      logger.warn('Rejected Didit webhook: failed to canonicalize JSON payload');
+      return false;
+    }
+  }
+
+  // Raw-body fallback (X-Signature v1)
+  const expectedRaw = crypto
+    .createHmac('sha256', secret)
+    .update(rawBody)
     .digest('hex');
 
-  return timingSafeHexEqual(hash, signature);
+  return timingSafeHexEqual(expectedRaw, signatureRaw!);
 }

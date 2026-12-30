@@ -86,7 +86,6 @@ export default function LeaderboardPage() {
   const userElo = getTimeControlElo(user?.elo, selectedTc);
   const userRP = getTimeControlRP(user?.elo, selectedTc);
   const userStreak = getTimeControlStreak(user?.elo, selectedTc);
-  const userRankTier = rpToRank(userRP, false);
 
   return (
     <div className="min-h-screen bg-[#161920] text-[#F4F1EA] flex flex-col">

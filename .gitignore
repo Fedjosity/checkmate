@@ -6,3 +6,6 @@ dist/
 .env.local
 .DS_Store
 .agents
+apps/web/e2e/.qa-state.json
+apps/web/playwright-report/
+apps/web/test-results/

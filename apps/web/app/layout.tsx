@@ -28,7 +28,7 @@ export default function RootLayout({
         <Providers>
           <SmoothScroll>{children}</SmoothScroll>
         </Providers>
-        <Analytics />
+        {process.env.VERCEL === "1" && <Analytics />}
       </body>
     </html>
   );

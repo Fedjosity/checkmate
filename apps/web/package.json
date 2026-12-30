@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@checkmate/shared-types": "workspace:*",
@@ -40,6 +41,7 @@
   },
   "devDependencies": {
     "@checkmate/config": "workspace:*",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",

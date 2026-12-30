@@ -1,64 +1,109 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import { Chessboard } from "react-chessboard";
+import React, { useEffect, useRef } from "react";
+import { Chessboard, type ChessboardOptions } from "react-chessboard";
 import { cn } from "@/lib/utils/cn";
 import { CHECKMATE_BOARD_THEME, BOARD_HIGHLIGHT_STYLES } from "./boardTheme";
 
 export { CHECKMATE_BOARD_THEME, BOARD_HIGHLIGHT_STYLES };
 
-type PublicChessboardProps = React.ComponentProps<typeof Chessboard>;
+const STARTING_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
-interface CheckMateBoardProps
-  extends Omit<
-    PublicChessboardProps,
-    "customDarkSquareStyle" | "customLightSquareStyle" | "customBoardStyle" | "boardWidth" | "ref"
-  > {
+export interface CheckMateBoardProps {
+  id?: string;
+  position?: string;
+  boardOrientation?: "white" | "black";
+  arePiecesDraggable?: boolean;
+  isDraggablePiece?: (args: { piece: string; sourceSquare: string }) => boolean;
+  onPieceDrop?: (sourceSquare: string, targetSquare: string, piece: string) => boolean;
+  onSquareClick?: (square: string) => void;
+  onPieceDragBegin?: (piece: string, sourceSquare: string) => void;
+  onPieceDragEnd?: () => void;
+  customSquareStyles?: Record<string, React.CSSProperties>;
+  showBoardNotation?: boolean;
+  animationDuration?: number;
+  allowDrawingArrows?: boolean;
   boardWidthPx?: number;
   containerClassName?: string;
 }
 
 export function CheckMateBoard({
-  boardWidthPx,
-  containerClassName,
+  id = "checkmate-board",
+  position = STARTING_FEN,
+  boardOrientation = "white",
+  arePiecesDraggable = true,
+  isDraggablePiece,
+  onPieceDrop,
+  onSquareClick,
+  onPieceDragBegin,
+  onPieceDragEnd,
+  customSquareStyles,
   showBoardNotation = true,
   animationDuration = 180,
-  ...chessboardProps
+  allowDrawingArrows,
+  boardWidthPx,
+  containerClassName,
 }: CheckMateBoardProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [measuredWidth, setMeasuredWidth] = useState<number>(480);
-
   const explicitWidth =
     typeof boardWidthPx === "number" && Number.isFinite(boardWidthPx) && boardWidthPx > 0
       ? Math.max(200, Math.round(boardWidthPx))
       : undefined;
 
+  // react-chessboard@5 memoizes handleDragStart on [currentPosition] only, so we
+  // read the latest drag callback from a ref to avoid stale closures on Move 1.
+  const onPieceDragBeginRef = useRef(onPieceDragBegin);
   useEffect(() => {
-    if (explicitWidth !== undefined) return;
-    const el = containerRef.current;
-    if (!el) return;
+    onPieceDragBeginRef.current = onPieceDragBegin;
+  }, [onPieceDragBegin]);
 
-    const update = (width?: number) => {
-      const next = Math.floor(width ?? el.clientWidth);
-      if (next >= 200) {
-        setMeasuredWidth(next);
-      }
-    };
+  const normalizedPosition = !position || position === "start" ? STARTING_FEN : position;
 
-    update();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver((entries) => {
-      update(entries[0]?.contentRect.width);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [explicitWidth]);
-
-  const safeBoardWidth = explicitWidth ?? measuredWidth;
+  const options: ChessboardOptions = {
+    id,
+    position: normalizedPosition,
+    boardOrientation,
+    allowDragging: arePiecesDraggable,
+    allowDrawingArrows: allowDrawingArrows ?? arePiecesDraggable,
+    showNotation: showBoardNotation,
+    animationDurationInMs: animationDuration,
+    squareStyles: customSquareStyles,
+    darkSquareStyle: { backgroundColor: CHECKMATE_BOARD_THEME.darkSquare },
+    lightSquareStyle: { backgroundColor: CHECKMATE_BOARD_THEME.lightSquare },
+    darkSquareNotationStyle: { color: CHECKMATE_BOARD_THEME.lightSquare },
+    lightSquareNotationStyle: { color: CHECKMATE_BOARD_THEME.darkSquare },
+    canDragPiece: isDraggablePiece
+      ? ({ piece, square }) =>
+          isDraggablePiece({
+            piece: piece.pieceType,
+            sourceSquare: square ?? "",
+          })
+      : undefined,
+    onPieceDrop: onPieceDrop
+      ? ({ sourceSquare, targetSquare, piece }) => {
+          if (!targetSquare) {
+            onPieceDragEnd?.();
+            return false;
+          }
+          const moved = onPieceDrop(sourceSquare, targetSquare, piece.pieceType);
+          if (!moved) {
+            onPieceDragEnd?.();
+          }
+          return moved;
+        }
+      : undefined,
+    onSquareClick: onSquareClick ? ({ square }) => onSquareClick(square) : undefined,
+    onPieceDrag: onPieceDragBegin
+      ? ({ piece, square }) => {
+          if (square) {
+            onPieceDragBeginRef.current?.(piece.pieceType, square);
+          }
+        }
+      : undefined,
+    onPieceDragCancel: onPieceDragEnd,
+  };
 
   return (
     <div
-      ref={containerRef}
       className={cn(
         "relative overflow-hidden rounded-[4px]",
         explicitWidth === undefined && "aspect-square",
@@ -70,17 +115,7 @@ export function CheckMateBoard({
         backgroundColor: CHECKMATE_BOARD_THEME.canvasBg,
       }}
     >
-      <Chessboard
-        {...chessboardProps}
-        boardWidth={safeBoardWidth}
-        customDarkSquareStyle={{ backgroundColor: CHECKMATE_BOARD_THEME.darkSquare }}
-        customLightSquareStyle={{ backgroundColor: CHECKMATE_BOARD_THEME.lightSquare }}
-        customBoardStyle={{
-          borderRadius: "4px",
-        }}
-        showBoardNotation={showBoardNotation}
-        animationDuration={animationDuration}
-      />
+      <Chessboard options={options} />
     </div>
   );
 }

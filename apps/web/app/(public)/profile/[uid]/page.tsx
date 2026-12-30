@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getPublicProfile, getUserGameHistory, getHeadToHead } from "@/lib/api/users";
 import { GameRail } from "@/components/landing/GameRail";
+import { AvatarImage } from "@/components/ui/AvatarImage";
 import { useAuth } from "@/hooks/useAuth";
 import { PublicUser, GameArchiveEntry, HeadToHeadStats, rpToRank, getRankProgress } from "@checkmate/shared-types";
 import { EditProfileModal } from "@/components/profile/EditProfileModal";
@@ -220,9 +221,10 @@ export default function UserProfilePage() {
             {/* Avatar */}
             <div className="relative">
               <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl overflow-hidden border-2 border-[#C9A84C]/60 bg-[#101216]">
-                <img
+                <AvatarImage
                   src={profile?.avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${targetUid || 'player'}`}
                   alt={profile?.displayName || 'Player'}
+                  size={128}
                   className="w-full h-full object-cover"
                 />
               </div>

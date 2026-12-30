@@ -202,9 +202,10 @@ export const userController = {
 
       const userDocsMap = new Map<string, FirebaseFirestore.DocumentData>();
       if (opponentUids.size > 0) {
-        const snapshots = await Promise.all(
-          Array.from(opponentUids).map((id) => db.collection('users').doc(id).get())
-        );
+        const opponentRefs = Array.from(opponentUids).map((id) => db.collection('users').doc(id));
+        const snapshots = await db.getAll(...opponentRefs, {
+          fieldMask: ['displayName', 'avatarUrl', 'country', 'elo'],
+        });
         snapshots.forEach((snap) => {
           if (snap.exists && snap.data()) userDocsMap.set(snap.id, snap.data()!);
         });

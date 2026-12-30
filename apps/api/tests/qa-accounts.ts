@@ -83,7 +83,7 @@ async function createOrResetUser(email: string, displayName: string, password: s
 }
 
 async function setup(): Promise<void> {
-  const suffix = crypto.randomBytes(4).toString('hex');
+  const suffix = crypto.randomBytes(12).toString('hex');
   const password = `QaPass!${suffix}99`;
 
   const playerA = await createOrResetUser(
@@ -104,7 +104,7 @@ async function setup(): Promise<void> {
   };
 
   fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
-  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), 'utf8');
+  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), { encoding: 'utf8', mode: 0o600 });
   process.stdout.write(
     `QA accounts ready: ${playerA.uid} (${playerA.email}) & ${playerB.uid} (${playerB.email})\n`
   );
@@ -137,8 +137,16 @@ async function teardown(): Promise<void> {
 
       await auth.deleteUser(uid);
       process.stdout.write(`Cleaned up QA account: ${email} (${uid})\n`);
-    } catch {
-      // Account may already be deleted
+    } catch (err: unknown) {
+      const code =
+        err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+          ? err.code
+          : '';
+      if (code !== 'auth/user-not-found') {
+        process.stderr.write(
+          `Warning: teardown failed for ${email}: ${err instanceof Error ? err.message : String(err)}\n`
+        );
+      }
     }
   }
 
@@ -148,6 +156,10 @@ async function teardown(): Promise<void> {
 }
 
 async function main() {
+  if (process.env.NODE_ENV === 'production') {
+    process.stderr.write('Refusing to run QA account script in production (NODE_ENV=production).\n');
+    process.exit(1);
+  }
   const cmd = process.argv[2];
   if (cmd === 'setup') {
     await setup();

@@ -1,5 +1,9 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.middleware";
+import {
+  walletMutationLimiter,
+  walletLookupLimiter,
+} from "../middleware/rateLimit.middleware";
 import { validateRequest } from "../middleware/validate.middleware";
 import { walletController } from "../controllers/wallet.controller";
 import {
@@ -17,6 +21,7 @@ router.get("/balance", requireAuth, walletController.getBalance);
 router.post(
   "/deposit",
   requireAuth,
+  walletMutationLimiter,
   validateRequest(depositSchema),
   walletController.initiateDeposit,
 );
@@ -25,6 +30,7 @@ router.post(
 router.post(
   "/withdraw",
   requireAuth,
+  walletMutationLimiter,
   validateRequest(withdrawSchema),
   walletController.initiateWithdrawal,
 );
@@ -32,20 +38,27 @@ router.post(
 // GET /v1/wallet/transactions
 router.get("/transactions", requireAuth, walletController.getTransactions);
 
-// Bank account management
-router.get('/banks', requireAuth, walletController.getBanks);
+// Bank account management & KYC
+router.get("/banks", requireAuth, walletController.getBanks);
 router.post(
-  '/resolve-account',
+  "/resolve-account",
   requireAuth,
+  walletLookupLimiter,
   validateRequest(bankAccountSchema),
   walletController.resolveBankAccount,
 );
 router.get("/bank-account", requireAuth, walletController.getBankAccount);
 router.get("/exchange-rate", requireAuth, walletController.getExchangeRate);
-router.post("/kyc-session", requireAuth, walletController.createKycSession);
+router.post(
+  "/kyc-session",
+  requireAuth,
+  walletMutationLimiter,
+  walletController.createKycSession,
+);
 router.post(
   "/bank-account",
   requireAuth,
+  walletMutationLimiter,
   validateRequest(bankAccountSchema),
   walletController.saveBankAccount,
 );

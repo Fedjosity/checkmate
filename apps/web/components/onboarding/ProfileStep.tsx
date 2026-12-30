@@ -10,6 +10,7 @@ import { updateMe } from "@/lib/api/users";
 import { getApiErrorMessage } from "@/lib/api/client";
 import type { User } from "@checkmate/shared-types";
 import { Card } from "@/components/ui/Card";
+import { AvatarImage } from "@/components/ui/AvatarImage";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { CountrySelect } from "@/components/utils/CountryDropdowns";
@@ -119,9 +120,10 @@ export function ProfileStep({ onSuccess }: ProfileStepProps) {
             onClick={() => fileInputRef.current?.click()}
           >
             {avatarPreview ? (
-              <img
+              <AvatarImage
                 src={avatarPreview}
                 alt="Avatar preview"
+                size={80}
                 className="w-full h-full object-cover"
               />
             ) : (

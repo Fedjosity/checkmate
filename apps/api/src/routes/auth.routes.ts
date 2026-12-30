@@ -3,6 +3,7 @@ import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import * as admin from 'firebase-admin';
 import { requireAuth } from '../middleware/auth.middleware';
+import { otpLimiter } from '../middleware/rateLimit.middleware';
 import { validateRequest } from '../middleware/validate.middleware';
 import { registerSchema, verifyEmailSchema } from '../schemas/auth.schema';
 import { db } from '../config/firebase.config';
@@ -192,6 +193,7 @@ router.get('/me', requireAuth, async (req: Request, res: Response) => {
 router.post(
   '/verify-email',
   requireAuth,
+  otpLimiter,
   validateRequest(verifyEmailSchema),
   async (req: Request, res: Response) => {
     try {
@@ -256,7 +258,7 @@ router.post(
 );
 
 // ─── POST /auth/resend-verification ─────────────────────────
-router.post('/resend-verification', requireAuth, async (req: Request, res: Response) => {
+router.post('/resend-verification', requireAuth, otpLimiter, async (req: Request, res: Response) => {
   try {
     const uid = req.user!.uid;
 

@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import PersonIcon from "@mui/icons-material/Person";
 import { cn } from "@/lib/utils/cn";
+import { AvatarImage } from "@/components/ui/AvatarImage";
 import { useUIStore } from "@/store/ui.store";
 
 interface AvatarDropdownProps {
@@ -137,10 +138,10 @@ export function AvatarDropdown({
       >
         <div className="w-10 h-10 rounded-full bg-gold flex-shrink-0 flex items-center justify-center text-background font-bold text-sm overflow-hidden shadow-inner">
           {user.avatarUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <AvatarImage
               src={user.avatarUrl}
               alt={user.displayName}
+              size={40}
               className="w-full h-full object-cover"
             />
           ) : (

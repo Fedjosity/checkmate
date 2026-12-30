@@ -69,6 +69,7 @@ export const leaderboardController = {
               .collection('users')
               .where('country', '==', country)
               .orderBy(`elo.${tc}RP`, 'desc')
+              .select('displayName', 'avatarUrl', 'country', 'bio', 'elo', 'peakElo', 'stats')
               .limit(limit)
               .get();
           } catch (queryErr: unknown) {
@@ -82,6 +83,7 @@ export const leaderboardController = {
             snapshot = await db
               .collection('users')
               .where('country', '==', country)
+              .select('displayName', 'avatarUrl', 'country', 'bio', 'elo', 'peakElo', 'stats')
               .limit(limit * 2)
               .get();
           }
@@ -89,6 +91,7 @@ export const leaderboardController = {
           snapshot = await db
             .collection('users')
             .orderBy(`elo.${tc}RP`, 'desc')
+            .select('displayName', 'avatarUrl', 'country', 'bio', 'elo', 'peakElo', 'stats')
             .limit(limit)
             .get();
         }

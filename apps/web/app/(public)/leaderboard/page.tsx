@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { getLeaderboard, LeaderboardResponseData } from "@/lib/api/leaderboard";
 import { GameRail } from "@/components/landing/GameRail";
+import { AvatarImage } from "@/components/ui/AvatarImage";
 import { useAuth } from "@/hooks/useAuth";
 import { rpToRank, type User } from "@checkmate/shared-types";
 import { cn } from "@/lib/utils/cn";
@@ -207,9 +208,10 @@ export default function LeaderboardPage() {
                   🥈 #2 Rank
                 </div>
                 <div className="relative w-20 h-20 rounded-2xl overflow-hidden border-2 border-slate-300 shadow-xl bg-black/60 my-2">
-                  <img
+                  <AvatarImage
                     src={top2.avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${top2.uid}`}
                     alt={top2.displayName}
+                    size={80}
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -236,9 +238,10 @@ export default function LeaderboardPage() {
                   👑 Grand Champion #1
                 </div>
                 <div className="relative w-24 h-24 rounded-3xl overflow-hidden border-2 border-gold shadow-2xl bg-black/80 my-3 ring-4 ring-gold/20">
-                  <img
+                  <AvatarImage
                     src={top1.avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${top1.uid}`}
                     alt={top1.displayName}
+                    size={96}
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -265,9 +268,10 @@ export default function LeaderboardPage() {
                   🥉 #3 Rank
                 </div>
                 <div className="relative w-20 h-20 rounded-2xl overflow-hidden border-2 border-amber-600 shadow-xl bg-black/60 my-2">
-                  <img
+                  <AvatarImage
                     src={top3.avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${top3.uid}`}
                     alt={top3.displayName}
+                    size={80}
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -331,9 +335,10 @@ export default function LeaderboardPage() {
                         <td className="py-4 px-6">
                           <Link href={`/profile/${p.uid}`} className="flex items-center gap-3 group-hover:text-gold transition-colors">
                             <div className="w-10 h-10 rounded-xl overflow-hidden bg-black/60 border border-border/40 shrink-0">
-                              <img
+                              <AvatarImage
                                 src={p.avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${p.uid}`}
                                 alt={p.displayName}
+                                size={40}
                                 className="w-full h-full object-cover"
                               />
                             </div>
@@ -394,9 +399,10 @@ export default function LeaderboardPage() {
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 sm:gap-4">
               <div className="relative w-11 h-11 rounded-xl overflow-hidden border border-gold shadow-md bg-black/60 shrink-0">
-                <img
+                <AvatarImage
                   src={user.avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${user.uid}`}
                   alt={user.displayName}
+                  size={44}
                   className="w-full h-full object-cover"
                 />
               </div>

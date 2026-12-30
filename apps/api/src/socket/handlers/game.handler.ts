@@ -96,39 +96,48 @@ const startGameClock = (io: Server) => {
     isClockTicking = true;
     try {
       const now = Date.now();
+      const ids = Array.from(activeGameIds);
+      if (ids.length === 0) return;
 
-      for (const gameId of Array.from(activeGameIds)) {
-        try {
-          const state = await redisService.getGameState(gameId);
-          if (!state || state.status !== 'active') {
-            activeGameIds.delete(gameId);
-            continue;
-          }
+      await Promise.all(
+        ids.map(async (gameId) => {
+          try {
+            const state = await redisService.getGameState(gameId);
+            if (!state || state.status !== 'active') {
+              activeGameIds.delete(gameId);
+              return;
+            }
 
-          if (state.isUnlimited) continue;
+            if (state.isUnlimited) return;
 
-          const clock = PvpEngine.calculateClock(state, now);
+            const clock = PvpEngine.calculateClock(state, now);
 
-          // Sync clocks roughly every second
-          if (now % 1000 < 120) {
-            io.to(`game_${gameId}`).emit('game:clock_sync', {
-              whiteTimeRemainingMs: clock.whiteTimeRemainingMs,
-              blackTimeRemainingMs: clock.blackTimeRemainingMs,
+            // Sync clocks roughly every second
+            if (now % 1000 < 120) {
+              io.to(`game_${gameId}`).emit('game:clock_sync', {
+                whiteTimeRemainingMs: clock.whiteTimeRemainingMs,
+                blackTimeRemainingMs: clock.blackTimeRemainingMs,
+              });
+            }
+
+            // Check timeout — settle asynchronously so other active games' clocks never stall
+            if (clock.isTimedOut && clock.timeoutWinner) {
+              activeGameIds.delete(gameId);
+              void handleGameOver(gameId, clock.timeoutWinner, 'timeout').catch((err: unknown) =>
+                logger.error('Async timeout settlement failed', {
+                  gameId,
+                  error: err instanceof Error ? err.message : String(err),
+                })
+              );
+            }
+          } catch (tickErr: unknown) {
+            logger.error('Error processing game clock tick', {
+              gameId,
+              error: tickErr instanceof Error ? tickErr.message : String(tickErr),
             });
           }
-
-          // Check timeout
-          if (clock.isTimedOut && clock.timeoutWinner) {
-            activeGameIds.delete(gameId);
-            await handleGameOver(gameId, clock.timeoutWinner, 'timeout');
-          }
-        } catch (tickErr: unknown) {
-          logger.error('Error processing game clock tick', {
-            gameId,
-            error: tickErr instanceof Error ? tickErr.message : String(tickErr),
-          });
-        }
-      }
+        })
+      );
     } finally {
       isClockTicking = false;
     }

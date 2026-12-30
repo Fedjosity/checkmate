@@ -223,23 +223,23 @@ export default function RegisterPage() {
                 label={
                   <>
                     I am 18 or older and agree to the{" "}
-                    <a
+                    <Link
                       href="/terms"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-primary hover:text-primary-fixed transition-colors"
                     >
                       Terms of Service
-                    </a>{" "}
+                    </Link>{" "}
                     and{" "}
-                    <a
+                    <Link
                       href="/privacy"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-primary hover:text-primary-fixed transition-colors"
                     >
                       Privacy Policy
-                    </a>
+                    </Link>
                   </>
                 }
               />

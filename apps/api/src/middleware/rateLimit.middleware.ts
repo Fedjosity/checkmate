@@ -96,3 +96,24 @@ export const tournamentMutationLimiter = createRedisRateLimiter({
   maxRequests: 20,
   keyBy: 'userOrIp',
 });
+
+export const walletMutationLimiter = createRedisRateLimiter({
+  keyPrefix: 'wallet:mutate',
+  windowSeconds: 60,
+  maxRequests: 10,
+  keyBy: 'userOrIp',
+});
+
+export const walletLookupLimiter = createRedisRateLimiter({
+  keyPrefix: 'wallet:lookup',
+  windowSeconds: 60,
+  maxRequests: 20,
+  keyBy: 'userOrIp',
+});
+
+export const otpLimiter = createRedisRateLimiter({
+  keyPrefix: 'auth:otp',
+  windowSeconds: 300,
+  maxRequests: 5,
+  keyBy: 'userOrIp',
+});

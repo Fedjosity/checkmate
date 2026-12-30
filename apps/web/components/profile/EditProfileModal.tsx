@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
+import { AvatarImage } from "@/components/ui/AvatarImage";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { CountrySelect } from "@/components/utils/CountryDropdowns";
@@ -86,9 +87,10 @@ export function EditProfileModal({
           <div className="flex items-center gap-4 p-4 rounded-2xl bg-surface-light/40 border border-border/50">
             <div className="relative group cursor-pointer" onClick={() => setIsAvatarPickerOpen(true)}>
               <div className="w-16 h-16 rounded-2xl overflow-hidden border-2 border-gold shadow-md bg-black/60">
-                <img
+                <AvatarImage
                   src={avatarUrl || `https://api.dicebear.com/7.x/avataaars/svg?seed=${user?.uid}`}
                   alt="Profile"
+                  size={64}
                   className="w-full h-full object-cover"
                 />
               </div>

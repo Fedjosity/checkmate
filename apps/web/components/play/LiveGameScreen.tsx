@@ -494,6 +494,7 @@ export function LiveGameScreen({ gameId, gameData, guestId }: LiveGameScreenProp
 
               {/* 3. MATCH CONTROLS */}
               <GameControls
+                key={gameId}
                 status={status}
                 canAct={Boolean(playerColor)}
                 soundOn={soundOn}

@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { Modal } from "@/components/ui/Modal";
+import { AvatarImage } from "@/components/ui/AvatarImage";
 import { Button } from "@/components/ui/Button";
 import { updateMe } from "@/lib/api/users";
 import { getApiErrorMessage } from "@/lib/api/client";
@@ -222,7 +223,7 @@ export function AvatarPickerModal({
                     )}
                   >
                     <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-black/60 border border-border/40">
-                      <img src={preset.url} alt={preset.label} className="w-full h-full object-cover" />
+                      <AvatarImage src={preset.url} alt={preset.label} size={64} className="w-full h-full object-cover" />
                       {isSelected && (
                         <div className="absolute top-1 right-1 text-gold bg-black/70 rounded-full p-0.5">
                           <CheckCircleIcon fontSize="inherit" style={{ fontSize: "14px" }} />
@@ -256,7 +257,7 @@ export function AvatarPickerModal({
           <div className="flex flex-col items-center justify-center py-6 space-y-6">
             <div className="relative group">
               <div className="w-36 h-36 rounded-3xl overflow-hidden border-2 border-gold/60 shadow-[0_0_30px_rgba(201,168,76,0.25)] bg-black/80 p-2 transition-transform duration-300 group-hover:scale-105">
-                <img src={generatedRandomUrl} alt="Random avatar" className="w-full h-full object-contain" />
+                <AvatarImage src={generatedRandomUrl} alt="Random avatar" size={144} className="w-full h-full object-contain" />
               </div>
               <button
                 onClick={handleRollDice}
@@ -312,7 +313,7 @@ export function AvatarPickerModal({
               {customPreview ? (
                 <div className="flex flex-col items-center gap-3">
                   <div className="w-24 h-24 rounded-2xl overflow-hidden border-2 border-gold shadow-lg">
-                    <img src={customPreview} alt="Preview" className="w-full h-full object-cover" />
+                    <AvatarImage src={customPreview} alt="Preview" size={96} className="w-full h-full object-cover" />
                   </div>
                   <span className="text-xs text-gold font-medium">Click to choose another photo</span>
                 </div>

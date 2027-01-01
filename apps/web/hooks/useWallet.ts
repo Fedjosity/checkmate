@@ -44,14 +44,17 @@ export function useWallet() {
   }, [isAuthenticated, uid, query.isLoading, setLoading]);
 
   const availableBalance = isAuthenticated && uid ? (wallet?.availableBalance ?? 0) : 0;
+  const stakedBalance = isAuthenticated && uid ? (wallet?.stakedBalance ?? 0) : 0;
   const availableUSD = availableBalance / 100; // 100 Crowns = $1
 
   return {
     wallet: isAuthenticated && uid ? wallet : null,
     isLoading: isAuthenticated && uid ? query.isLoading : false,
+    isError: isAuthenticated && uid ? query.isError : false,
     availableBalance,
+    stakedBalance,
     availableUSD,
-    stakedUSD: isAuthenticated && uid ? (wallet?.stakedBalance ?? 0) / 100 : 0,
+    stakedUSD: stakedBalance / 100,
     bonusUSD: isAuthenticated && uid ? (wallet?.bonusBalance ?? 0) / 100 : 0,
     formattedBalance: formatCrowns(availableBalance),
     hasBalance: availableBalance > 0,

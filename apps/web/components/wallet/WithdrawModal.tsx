@@ -1,256 +1,352 @@
 "use client";
 
-import { useState } from "react";
-import { Modal } from "../ui/Modal";
-import { Input } from "../ui/Input";
-import { Button } from "../ui/Button";
+import { useEffect, useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { DEFAULT_WITHDRAWAL_FEE_PERCENT } from "@checkmate/shared-types";
 import { useWallet } from "@/hooks/useWallet";
+import { useAuth } from "@/hooks/useAuth";
+import { useLocalCurrency } from "@/hooks/useLocalCurrency";
 import { initiateWithdrawal, createKycSession } from "@/lib/api/wallet";
 import { getApiErrorMessage } from "@/lib/api/client";
+import {
+  DIDIT_REDIRECT_HOSTS,
+  formatUsd,
+  maskAccountNumber,
+  safeExternalRedirect,
+} from "@/lib/utils/walletUi";
 import { toast } from "sonner";
-import { useRouter } from "next/navigation";
+import CloseIcon from "@mui/icons-material/Close";
 import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
 import VerifiedUserIcon from "@mui/icons-material/VerifiedUser";
-import { useAuth } from "@/hooks/useAuth";
-import Image from "next/image";
+import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
+import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+
+const MIN_WITHDRAWAL_CROWNS = 200;
 
 interface WithdrawModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onSuccess?: () => void;
 }
 
-export function WithdrawModal({ isOpen, onClose }: WithdrawModalProps) {
+export function WithdrawModal({ isOpen, onClose, onSuccess }: WithdrawModalProps) {
   const { availableBalance, refetch } = useWallet();
   const { user } = useAuth();
-  const router = useRouter();
+  const { formatLocal, currency, isLoading: isCurrencyLoading } = useLocalCurrency();
+  const queryClient = useQueryClient();
 
-  const [crownsInput, setCrownsInput] = useState<string>("");
-  const [isLoading, setIsLoading] = useState(false);
+  const [rawAmount, setRawAmount] = useState<string>("");
 
-  const bankAccount = user?.bankAccount;
-  const maxCrowns = availableBalance;
-
-  const handleCrownsChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value.replace(/\D/g, "");
-    const num = parseInt(val, 10);
-    if (!isNaN(num) && num > maxCrowns) {
-      setCrownsInput(maxCrowns.toString());
-    } else {
-      setCrownsInput(val);
-    }
-  };
-
-  const handleMax = () => {
-    setCrownsInput(maxCrowns.toString());
-  };
-
-  const handleWithdraw = async () => {
-    const crowns = parseInt(crownsInput, 10);
-    if (isNaN(crowns) || crowns < 200) {
-      toast.error("Minimum withdrawal is 200 Crowns");
-      return;
-    }
-
-    if (!bankAccount) {
-      toast.error("Please add a bank account in Settings first");
-      return;
-    }
-
-    setIsLoading(true);
-    try {
-      await initiateWithdrawal({ crowns });
-      toast.success("Withdrawal initiated successfully");
+  const withdrawMutation = useMutation({
+    mutationFn: (crowns: number) => initiateWithdrawal({ crowns }),
+    onSuccess: async () => {
+      toast.success("Withdrawal submitted via Flutterwave");
       await refetch();
+      await queryClient.invalidateQueries({ queryKey: ["wallet", "transactions"] });
+      setRawAmount("");
+      onSuccess?.();
       onClose();
-    } catch (err: unknown) {
+    },
+    onError: (err: unknown) => {
       toast.error(getApiErrorMessage(err, "Withdrawal failed"));
-    } finally {
-      setIsLoading(false);
-    }
-  };
+    },
+  });
 
-  const handleStartKyc = async () => {
-    setIsLoading(true);
-    try {
-      const res = await createKycSession();
-      if (res.data?.url) {
-        window.location.href = res.data.url;
-      } else {
+  const kycMutation = useMutation({
+    mutationFn: createKycSession,
+    onSuccess: (res) => {
+      if (!safeExternalRedirect(res.data?.url, DIDIT_REDIRECT_HOSTS)) {
         toast.error("Could not start identity verification");
       }
-    } catch (err: unknown) {
+    },
+    onError: (err: unknown) => {
       toast.error(getApiErrorMessage(err, "Failed to start identity verification"));
-    } finally {
-      setIsLoading(false);
-    }
+    },
+  });
+
+  const handleRequestClose = () => {
+    if (withdrawMutation.isPending) return;
+    onClose();
   };
 
-  const crownsAmount = parseInt(crownsInput, 10) || 0;
-  const grossUsdValue = crownsAmount / 100;
-  const withdrawalFeePercent = 8;
-  const feeUsdValue = grossUsdValue * (withdrawalFeePercent / 100);
-  const netUsdValue = grossUsdValue - feeUsdValue;
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !withdrawMutation.isPending) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, withdrawMutation.isPending, onClose]);
 
-  const kycStatus = user?.kycStatus || 'unverified';
+  if (!isOpen) return null;
 
-  if (kycStatus === 'pending') {
-    return (
-      <Modal isOpen={isOpen} onClose={onClose}>
-        <div className="text-center py-8">
-          <VerifiedUserIcon className="text-gold mb-4" style={{ fontSize: 48 }} />
-          <h2 className="text-xl font-bold text-white mb-2 tracking-wide">Verification in Progress</h2>
-          <p className="text-muted text-sm mb-6">Your identity verification is currently being processed. Please check back shortly.</p>
-          <Button variant="ghost" onClick={onClose} className="w-full">Close</Button>
-        </div>
-      </Modal>
-    );
-  }
+  const bankAccount = user?.bankAccount;
+  const kycStatus = user?.kycStatus || "unverified";
+  const isKycVerified = kycStatus === "verified";
 
-  if (kycStatus === 'resubmitted') {
-    return (
-      <Modal isOpen={isOpen} onClose={onClose}>
-        <div className="text-center py-8">
-          <VerifiedUserIcon className="text-gold mb-4" style={{ fontSize: 48 }} />
-          <h2 className="text-xl font-bold text-white mb-2 tracking-wide">Under Review</h2>
-          <p className="text-muted text-sm mb-6">Your resubmitted verification documents are being reviewed. This usually takes a few minutes.</p>
-          <Button variant="ghost" onClick={onClose} className="w-full">Close</Button>
-        </div>
-      </Modal>
-    );
-  }
+  const grossCrowns = Math.max(0, Math.floor(Number(rawAmount) || 0));
+  const feeCrowns = Math.round((grossCrowns * DEFAULT_WITHDRAWAL_FEE_PERCENT) / 100);
+  const netCrowns = Math.max(0, grossCrowns - feeCrowns);
 
-  if (kycStatus !== 'verified') {
-    return (
-      <Modal isOpen={isOpen} onClose={onClose}>
-        <div className="text-center py-8">
-          <VerifiedUserIcon className="text-gold mb-4" style={{ fontSize: 48 }} />
-          <h2 className="text-xl font-bold text-white mb-2 tracking-wide">Identity Verification Required</h2>
-          <p className="text-muted text-sm mb-6">
-            To comply with financial regulations and protect your winnings, please verify your identity before withdrawing.
-          </p>
-          <div className="flex flex-col gap-3">
-            <Button variant="primary" onClick={handleStartKyc} isLoading={isLoading} className="w-full">
-              Verify Identity with ID
-            </Button>
-            <Button variant="ghost" onClick={onClose} className="w-full">
-              Cancel
-            </Button>
-          </div>
-        </div>
-      </Modal>
-    );
-  }
+  const grossUsd = grossCrowns / 100;
+  const feeUsd = feeCrowns / 100;
+  const netUsd = netCrowns / 100;
+
+  const exceedsBalance = grossCrowns > availableBalance;
+  const belowMinimum = rawAmount.length > 0 && grossCrowns < MIN_WITHDRAWAL_CROWNS;
+  const canSubmit =
+    isKycVerified &&
+    Boolean(bankAccount) &&
+    !exceedsBalance &&
+    grossCrowns >= MIN_WITHDRAWAL_CROWNS &&
+    !withdrawMutation.isPending;
+
+  const applyPercent = (pct: number) => {
+    const nextVal = pct === 1 ? availableBalance : Math.floor(availableBalance * pct);
+    setRawAmount(nextVal > 0 ? String(nextVal) : "");
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canSubmit) return;
+    withdrawMutation.mutate(grossCrowns);
+  };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose}>
-      <h2 className="text-xl font-bold text-white mb-6 tracking-wide">Withdraw Earnings</h2>
-      <div className="space-y-6">
-        {/* Crown Balance Indicator */}
-        <div className="bg-surface-bright p-4 rounded-xl border border-border/50">
-          <div className="flex justify-between items-center text-sm">
-            <span className="text-muted">Available Balance</span>
-            <span className="flex items-center gap-2 text-gold font-stats-mono font-bold">
-              <Image src="/Crown Coin Logo Official.png" alt="Crown" width={16} height={16} className="object-contain" />
-              {maxCrowns.toLocaleString()}
-            </span>
+    <div
+      className="fixed inset-0 z-50 bg-[#0A0C10]/80 flex items-center justify-center p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Withdraw to Bank"
+      onClick={handleRequestClose}
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-[460px] max-h-[92vh] bg-[#1E222B] border border-[#282E3A] rounded-2xl flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="px-5 py-4 border-b border-[#282E3A] flex items-center justify-between gap-3 shrink-0">
+          <div>
+            <h2 className="text-[19px] font-bold tracking-[-0.015em] text-[#F4F1EA]">
+              Withdraw to Bank
+            </h2>
+            <p className="text-[12px] text-[#9BA3B4] mt-0.5">
+              Available:{" "}
+              <span className="font-tabular font-semibold text-[#F4F1EA]">
+                {availableBalance.toLocaleString()} Crowns
+              </span>
+            </p>
           </div>
-
-          <div className="relative mt-4">
-            <Input
-              type="text"
-              label="Amount to Withdraw (Crowns)"
-              value={crownsInput}
-              onChange={handleCrownsChange}
-              placeholder="Min. 200"
-              className="pr-16 font-stats-mono text-lg"
-            />
-            <button
-              onClick={handleMax}
-              className="absolute right-3 top-[34px] text-xs font-bold text-gold hover:text-white uppercase tracking-widest transition-colors"
-            >
-              Max
-            </button>
-          </div>
-
-          <div className="mt-3 text-sm font-stats-mono text-muted text-right">
-            ≈ ${grossUsdValue.toFixed(2)} USD
-          </div>
+          <button
+            type="button"
+            disabled={withdrawMutation.isPending}
+            onClick={handleRequestClose}
+            aria-label="Close withdrawal modal"
+            className="min-h-[44px] min-w-[44px] rounded-lg flex items-center justify-center text-[#9BA3B4] hover:text-[#F4F1EA] hover:bg-[#252A36] disabled:opacity-40 cursor-pointer"
+          >
+            <CloseIcon fontSize="small" />
+          </button>
         </div>
 
-        {/* Fee Breakdown */}
-        {crownsAmount >= 200 && (
-          <div className="bg-surface p-3.5 rounded-xl border border-border text-xs space-y-2 font-stats-mono">
-            <div className="flex justify-between text-muted">
-              <span>Withdrawal Amount:</span>
-              <span className="text-white">${grossUsdValue.toFixed(2)} USD</span>
-            </div>
-            <div className="flex justify-between text-muted">
-              <span>Platform Fee (8%):</span>
-              <span className="text-red-400">-${feeUsdValue.toFixed(2)} USD</span>
-            </div>
-            <div className="h-px bg-border my-1" />
-            <div className="flex justify-between font-bold">
-              <span className="text-muted">Estimated Payout:</span>
-              <span className="text-gold text-sm">${netUsdValue.toFixed(2)} USD</span>
-            </div>
-          </div>
-        )}
-
-        {/* Bank Account Selection */}
-        <div className="bg-surface-bright p-4 rounded-xl border border-border/50">
-          <h4 className="text-xs font-bold text-muted uppercase tracking-widest mb-3">
-            Destination Account
-          </h4>
-          
-          {bankAccount ? (
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-gold/10 flex items-center justify-center text-gold">
-                <AccountBalanceIcon fontSize="small" />
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {/* KYC Gate Banner */}
+          {!isKycVerified && (
+            <div className="bg-[#C9A84C]/12 border border-[#C9A84C]/40 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-[12px] text-[#F4F1EA]">
+                <VerifiedUserIcon
+                  sx={{ fontSize: 18 }}
+                  className="text-[#C9A84C] shrink-0 mt-0.5"
+                />
+                <div>
+                  <div className="font-bold text-[#F4F1EA]">
+                    {kycStatus === "pending"
+                      ? "Verification in Progress"
+                      : kycStatus === "resubmitted"
+                      ? "Identity Verification Under Review"
+                      : "Identity Verification Required"}
+                  </div>
+                  <p className="text-[#9BA3B4] mt-0.5">
+                    {kycStatus === "pending" || kycStatus === "resubmitted"
+                      ? "Your Didit verification is being reviewed. Payouts unlock automatically once approved."
+                      : "Complete Didit KYC identity verification to unlock bank payouts."}
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="text-sm font-bold text-white">{bankAccount.bankName}</p>
-                <p className="text-xs text-muted font-stats-mono">
-                  {bankAccount.accountNumber} • {bankAccount.accountName}
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="text-center py-4">
-              <p className="text-sm text-muted mb-3">No bank account linked.</p>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  onClose();
-                  router.push("/settings");
-                }}
-              >
-                Add Bank Account in Settings
-              </Button>
+              {kycStatus !== "pending" && kycStatus !== "resubmitted" && (
+                <button
+                  type="button"
+                  disabled={kycMutation.isPending}
+                  onClick={() => kycMutation.mutate()}
+                  className="min-h-[44px] px-3.5 rounded-lg bg-[#C9A84C] hover:bg-[#D4B45B] text-[#101216] text-[12px] font-bold shrink-0 disabled:opacity-50 cursor-pointer"
+                >
+                  {kycMutation.isPending ? "Starting..." : "Verify Now"}
+                </button>
+              )}
             </div>
           )}
+
+          {/* Crown Amount Input + Quick % Chips */}
+          <div>
+            <label
+              htmlFor="withdraw-crowns-input"
+              className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#9BA3B4] mb-1.5"
+            >
+              Withdrawal Amount (Crowns)
+            </label>
+
+            <div className="relative">
+              <Image
+                src="/Crown Coin Logo Official.png"
+                alt=""
+                width={16}
+                height={16}
+                className="w-4 h-4 object-contain absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              />
+              <input
+                id="withdraw-crowns-input"
+                type="text"
+                inputMode="numeric"
+                placeholder={`Min. ${MIN_WITHDRAWAL_CROWNS}`}
+                value={rawAmount}
+                onChange={(e) => setRawAmount(e.target.value.replace(/\D/g, ""))}
+                className={`w-full min-h-[48px] pl-10 pr-24 rounded-xl bg-[#161920] border font-tabular text-[18px] font-bold text-[#F4F1EA] placeholder:text-[#9BA3B4]/50 focus:outline-none focus:border-[#C9A84C] ${
+                  exceedsBalance ? "border-[#D9534F]" : "border-[#282E3A]"
+                }`}
+              />
+              <span className="font-tabular text-[12px] text-[#9BA3B4] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                {formatUsd(grossUsd)}
+              </span>
+            </div>
+
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              {[
+                { label: "25%", pct: 0.25 },
+                { label: "50%", pct: 0.5 },
+                { label: "Max", pct: 1 },
+              ].map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => applyPercent(chip.pct)}
+                  className="min-h-[44px] rounded-lg bg-[#161920] hover:bg-[#252A36] border border-[#282E3A] font-tabular text-[13px] font-semibold text-[#F4F1EA] transition-colors cursor-pointer"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
+            {exceedsBalance && (
+              <p className="mt-2 text-[12px] font-medium text-[#D9534F] flex items-center gap-1.5">
+                <ErrorOutlineIcon sx={{ fontSize: 16 }} />
+                <span>Amount exceeds your available balance.</span>
+              </p>
+            )}
+            {!exceedsBalance && belowMinimum && (
+              <p className="mt-2 text-[12px] font-medium text-[#D9534F] flex items-center gap-1.5">
+                <ErrorOutlineIcon sx={{ fontSize: 16 }} />
+                <span>
+                  Minimum withdrawal is {MIN_WITHDRAWAL_CROWNS.toLocaleString()} Crowns ($
+                  {(MIN_WITHDRAWAL_CROWNS / 100).toFixed(2)} USD).
+                </span>
+              </p>
+            )}
+          </div>
+
+          {/* Saved Bank Account Card */}
+          <div className="bg-[#161920] border border-[#282E3A] rounded-xl p-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-lg bg-[#1E222B] border border-[#282E3A] flex items-center justify-center shrink-0">
+                <AccountBalanceIcon
+                  sx={{ fontSize: 18 }}
+                  className="text-[#C9A84C]"
+                  aria-hidden="true"
+                />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9BA3B4]">
+                  Destination Account
+                </div>
+                {bankAccount ? (
+                  <div className="text-[13px] font-bold text-[#F4F1EA] truncate mt-0.5">
+                    {bankAccount.bankName} • {maskAccountNumber(bankAccount.accountNumber)} —{" "}
+                    {bankAccount.accountName}
+                  </div>
+                ) : (
+                  <div className="text-[13px] text-[#9BA3B4] mt-0.5">
+                    No bank account linked yet
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <Link
+              href="/settings"
+              onClick={onClose}
+              className="min-h-[44px] px-2 inline-flex items-center text-[12px] font-semibold text-[#C9A84C] hover:text-[#D4B45B] shrink-0"
+            >
+              {bankAccount ? "Change in Settings" : "Add in Settings"}
+            </Link>
+          </div>
+
+          {/* Live 8% Fee Breakdown Box */}
+          <div className="bg-[#161920] border border-[#282E3A] rounded-xl p-4 space-y-2.5 text-[13px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#9BA3B4]">Gross Amount</span>
+              <span className="font-tabular font-semibold text-[#F4F1EA]">
+                {grossCrowns.toLocaleString()} Crowns ({formatUsd(grossUsd)})
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#9BA3B4]">
+                {DEFAULT_WITHDRAWAL_FEE_PERCENT}% Withdrawal Fee
+              </span>
+              <span className="font-tabular font-semibold text-[#D9534F]">
+                -{feeCrowns.toLocaleString()} Crowns (-{formatUsd(feeUsd)})
+              </span>
+            </div>
+
+            <div className="pt-2.5 border-t border-[#282E3A] flex items-baseline justify-between gap-2">
+              <span className="font-semibold text-[#F4F1EA]">Net Payout to Bank</span>
+              <div className="text-right">
+                <div className="font-tabular text-[17px] font-bold text-[#67C28D]">
+                  {isCurrencyLoading
+                    ? "..."
+                    : currency === "USD"
+                    ? formatUsd(netUsd)
+                    : `${formatLocal(netUsd)} ${currency}`}
+                </div>
+                <div className="font-tabular text-[11px] text-[#9BA3B4]">
+                  {netCrowns.toLocaleString()} Crowns • {formatUsd(netUsd)} USD
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div className="text-xs text-muted text-center space-y-1">
-          <p>Transfers typically take 1-3 business days.</p>
-          <p className="text-[11px] text-muted/70">8% platform fee is deducted at withdrawal.</p>
+        {/* Footer Primary CTA */}
+        <div className="px-5 py-4 border-t border-[#282E3A] bg-[#1E222B] space-y-2.5 shrink-0">
+          <div className="pb-[5px]">
+            <button
+              type="submit"
+              disabled={!canSubmit}
+              className="btn-gold-3d disabled:opacity-45 disabled:pointer-events-none w-full min-h-[50px] rounded-xl text-[15px] font-bold cursor-pointer"
+            >
+              {withdrawMutation.isPending ? "Processing..." : "Confirm Withdrawal"}
+            </button>
+          </div>
+          <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#9BA3B4]">
+            <LockOutlinedIcon sx={{ fontSize: 14 }} className="text-[#4B9B6E]" aria-hidden="true" />
+            <span>Processed securely via Flutterwave</span>
+          </div>
         </div>
-
-        <div className="flex gap-3">
-          <Button variant="ghost" className="w-full" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            className="w-full"
-            onClick={handleWithdraw}
-            isLoading={isLoading}
-            disabled={!bankAccount || crownsAmount < 200}
-          >
-            Confirm Withdrawal
-          </Button>
-        </div>
-      </div>
-    </Modal>
+      </form>
+    </div>
   );
 }

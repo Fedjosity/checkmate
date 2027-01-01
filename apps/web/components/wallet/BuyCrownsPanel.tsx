@@ -1,83 +1,162 @@
 "use client";
 
-import { useState } from "react";
-import { useAuth } from "@/hooks/useAuth";
-import { CROWN_BUNDLES } from "@checkmate/shared-types";
-import { CrownBundleCard } from "./CrownBundleCard";
-import { Button } from "../ui/Button";
+import { useMemo, useState } from "react";
+import Image from "next/image";
+import { useMutation } from "@tanstack/react-query";
+import {
+  CROWN_BUNDLES,
+  DEFAULT_CROWN_PURCHASE_FEE_PERCENT,
+} from "@checkmate/shared-types";
+import { useLocalCurrency } from "@/hooks/useLocalCurrency";
 import { initiateDeposit } from "@/lib/api/wallet";
 import { getApiErrorMessage } from "@/lib/api/client";
+import {
+  FLUTTERWAVE_REDIRECT_HOSTS,
+  formatUsd,
+  safeExternalRedirect,
+} from "@/lib/utils/walletUi";
+import { CrownBundleCard } from "./CrownBundleCard";
 import { toast } from "sonner";
-import Image from "next/image";
 
 export function BuyCrownsPanel() {
-  const { user } = useAuth();
+  const { formatLocal, currency, isLoading: isCurrencyLoading } = useLocalCurrency();
   const [selectedBundleId, setSelectedBundleId] = useState<string>(
     CROWN_BUNDLES.find((b) => b.popular)?.id ?? CROWN_BUNDLES[0].id
   );
-  const [isLoading, setIsLoading] = useState(false);
 
+  const selectedBundle = useMemo(
+    () => CROWN_BUNDLES.find((b) => b.id === selectedBundleId) ?? CROWN_BUNDLES[0],
+    [selectedBundleId]
+  );
 
-  const handleProceed = async () => {
-    setIsLoading(true);
+  // Integer-cent fee math matching apps/api wallet.controller.ts (100 Crowns = 100 cents)
+  const subtotalCents = selectedBundle.crowns;
+  const feeCents = Math.round(
+    (subtotalCents * DEFAULT_CROWN_PURCHASE_FEE_PERCENT) / 100
+  );
+  const totalCents = subtotalCents + feeCents;
 
-    try {
-      const res = await initiateDeposit({
-        bundleId: selectedBundleId,
-      });
-      if (res.data?.paymentLink) {
-        window.location.href = res.data.paymentLink;
-      } else {
-        toast.error("Could not generate payment link");
-        setIsLoading(false);
+  const subtotalUsd = subtotalCents / 100;
+  const feeUsd = feeCents / 100;
+  const totalUsd = totalCents / 100;
+
+  const depositMutation = useMutation({
+    mutationFn: () => initiateDeposit({ bundleId: selectedBundle.id }),
+    onSuccess: (res) => {
+      if (!safeExternalRedirect(res.data?.paymentLink, FLUTTERWAVE_REDIRECT_HOSTS)) {
+        toast.error("Could not generate a valid Flutterwave payment link");
       }
-    } catch (err: unknown) {
+    },
+    onError: (err: unknown) => {
       toast.error(getApiErrorMessage(err, "Failed to initiate deposit"));
-      setIsLoading(false);
-    }
-  };
+    },
+  });
 
-  const country = user?.country || "Other";
+  const formatLocalSafe = (usd: number) =>
+    isCurrencyLoading ? "..." : currency === "USD" ? "" : formatLocal(usd);
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500">
-      <div>
-        <h2 className="text-xl font-bold text-white tracking-wide">
-          Select a Bundle
-        </h2>
-        <p className="text-sm text-muted mt-1 flex items-center gap-1.5">
-          Purchase Crowns to enter matches. 100 <Image src="/Crown Coin Logo Official.png" alt="Crown" width={14} height={14} /> = $1.00 USD.
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div className="space-y-4">
+      {/* Crown Bundle Grid */}
+      <div
+        className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"
+        role="radiogroup"
+        aria-label="Select a Crown bundle"
+      >
         {CROWN_BUNDLES.map((bundle) => (
           <CrownBundleCard
             key={bundle.id}
             bundle={bundle}
-            isSelected={selectedBundleId === bundle.id}
-            onSelect={() => {
-              setSelectedBundleId(bundle.id);
-            }}
-            country={country}
+            isSelected={selectedBundle.id === bundle.id}
+            onSelect={() => setSelectedBundleId(bundle.id)}
+            localPriceLabel={
+              currency === "USD"
+                ? `${bundle.crowns / 100} USD`
+                : formatLocalSafe(bundle.priceUSD)
+            }
           />
         ))}
       </div>
 
-      {/* Sticky Action Bar */}
-      <div className="sticky bottom-4 z-10 bg-surface/80 backdrop-blur-md p-4 rounded-xl border border-border shadow-2xl flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="text-sm text-muted hidden sm:block">
-          Secure payment powered by <span className="font-bold text-white">Flutterwave</span>
+      {/* Order Summary Strip */}
+      <div className="bg-[#1E222B] border border-[#282E3A] rounded-xl p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+        <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="bg-[#161920] rounded-lg px-3.5 py-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#9BA3B4]">
+              Selected Bundle
+            </div>
+            <div className="mt-1 font-tabular text-[14px] font-bold text-[#C9A84C] inline-flex items-center gap-1.5">
+              <Image
+                src="/Crown Coin Logo Official.png"
+                alt=""
+                width={14}
+                height={14}
+                className="w-3.5 h-3.5 object-contain shrink-0"
+              />
+              <span>{selectedBundle.crowns.toLocaleString()}</span>
+            </div>
+          </div>
+
+          <div className="bg-[#161920] rounded-lg px-3.5 py-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#9BA3B4]">
+              Subtotal
+            </div>
+            <div className="mt-1 font-tabular text-[14px] font-bold text-[#F4F1EA]">
+              {formatUsd(subtotalUsd)}
+            </div>
+            {currency !== "USD" && (
+              <div className="font-tabular text-[10px] text-[#9BA3B4]">
+                {formatLocalSafe(subtotalUsd)}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-[#161920] rounded-lg px-3.5 py-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#9BA3B4]">
+              {DEFAULT_CROWN_PURCHASE_FEE_PERCENT}% Purchase Fee
+            </div>
+            <div className="mt-1 font-tabular text-[14px] font-semibold text-[#9BA3B4]">
+              {formatUsd(feeUsd)}
+            </div>
+            {currency !== "USD" && (
+              <div className="font-tabular text-[10px] text-[#9BA3B4]">
+                {formatLocalSafe(feeUsd)}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-[#161920] rounded-lg px-3.5 py-2.5 ring-1 ring-[#282E3A]">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#9BA3B4]">
+              Total Payable
+            </div>
+            <div className="mt-1 font-tabular text-[15px] font-bold text-[#F4F1EA]">
+              {formatUsd(totalUsd)}
+            </div>
+            {currency !== "USD" && (
+              <div className="font-tabular text-[10px] text-[#9BA3B4]">
+                {formatLocalSafe(totalUsd)}
+              </div>
+            )}
+          </div>
         </div>
-        <Button
-          onClick={handleProceed}
-          isLoading={isLoading}
-          variant="primary"
-          size="lg"
-          className="w-full sm:w-auto min-w-[200px]"
-        >
-          Proceed to Payment →
-        </Button>
+
+        <div className="lg:col-span-5 space-y-2">
+          <div className="pb-[5px]">
+            <button
+              type="button"
+              disabled={depositMutation.isPending}
+              onClick={() => depositMutation.mutate()}
+              className="btn-gold-3d disabled:opacity-55 disabled:pointer-events-none w-full min-h-[52px] px-4 rounded-xl text-[14px] sm:text-[15px] font-bold leading-snug cursor-pointer"
+            >
+              {depositMutation.isPending
+                ? "Connecting to Flutterwave..."
+                : "Pay with Flutterwave (Card • Bank Transfer • USSD)"}
+            </button>
+          </div>
+          <p className="text-center text-[11px] text-[#9BA3B4]">
+            Crowns settle directly into your CheckMate balance with 0% 1v1 match rake.
+          </p>
+        </div>
       </div>
     </div>
   );

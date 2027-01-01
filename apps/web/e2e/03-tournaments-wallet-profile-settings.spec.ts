@@ -32,16 +32,16 @@ test.describe("Flow 5, 6 & 7: Tournaments, Wallet, Leaderboard, Profile & Settin
 
     await page.goto("/wallet");
     await expect(page.getByText(/2,000/).first()).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(/select a bundle/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: /pay with flutterwave/i })).toBeVisible();
 
     // Switch to Transaction History tab
-    await page.getByRole("button", { name: /transaction history/i }).click();
+    await page.getByRole("tab", { name: /transaction history/i }).click();
     await expect(page.getByText(/no transactions yet|page 1/i).first()).toBeVisible({
       timeout: 15_000,
     });
 
     // Open Withdraw Modal -> should show KYC required for unverified QA user
-    await page.getByRole("button", { name: /withdraw earnings/i }).click();
+    await page.getByRole("button", { name: /withdraw to bank/i }).click();
     await expect(page.getByText(/identity verification required/i)).toBeVisible({
       timeout: 10_000,
     });
